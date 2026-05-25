@@ -3,7 +3,6 @@ import { Component, Input, OnInit } from '@angular/core';
 import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { IonicModule } from '@ionic/angular';
 
-// 👇 1. Importa la función addIcons y los iconos de ojo
 import { addIcons } from 'ionicons';
 import { mailOutline, lockClosedOutline, eyeOutline, eyeOffOutline } from 'ionicons/icons';
 
@@ -11,6 +10,7 @@ import { mailOutline, lockClosedOutline, eyeOutline, eyeOffOutline } from 'ionic
   selector: 'app-custom-input',
   templateUrl: './custom-input.component.html',
   styleUrls: ['./custom-input.component.scss'],
+  standalone: true,
   imports: [
     IonicModule,
     CommonModule,
