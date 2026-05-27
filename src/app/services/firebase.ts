@@ -6,6 +6,7 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, up
 import { User } from '../models/user.model';
 import { AngularFirestore } from '@angular/fire/compat/firestore';
 import { getFirestore, setDoc, doc, getDoc } from '@angular/fire/firestore';
+import { Utils } from './utils';
 
 @Injectable({
   providedIn: 'root',
@@ -14,10 +15,15 @@ export class FirebaseService {
 
   auth = inject(AngularFireAuth);
   firestore = inject(AngularFirestore);
+  utilsSvc = inject(Utils);
 
 
 
   //===== Autenticacion =====
+
+  getAuth() {
+    return getAuth();
+  }
 
   //== Acceder ==
   signIn(user: User) {
@@ -38,6 +44,12 @@ export class FirebaseService {
     return sendPasswordResetEmail(getAuth(), email);
   }
 
+  //==== Cerrar sesion ====
+  signOut() {
+    getAuth().signOut();
+    localStorage.removeItem('user');
+    this.utilsSvc.routerLink('/auth');
+  }
 
 
 

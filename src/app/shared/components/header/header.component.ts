@@ -1,4 +1,5 @@
 import { Component, Input, OnInit } from '@angular/core';
+import { CommonModule } from '@angular/common';
 import { IonicModule } from '@ionic/angular';
 
 @Component({
@@ -7,7 +8,8 @@ import { IonicModule } from '@ionic/angular';
   styleUrls: ['./header.component.scss'],
   standalone: true,
   imports: [
-    IonicModule
+    IonicModule,
+    CommonModule
   ]
 })
 export class HeaderComponent implements OnInit {

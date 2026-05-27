@@ -1,7 +1,9 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { Component, inject, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { IonicModule } from '@ionic/angular';
+import { FirebaseService } from 'src/app/services/firebase';
+import { Utils } from 'src/app/services/utils';
 
 @Component({
   selector: 'app-home',
@@ -12,9 +14,16 @@ import { IonicModule } from '@ionic/angular';
 })
 export class HomePage implements OnInit {
 
-  constructor() { }
+  firebaseSvc = inject(FirebaseService);
+  utilsSvc = inject(Utils);
 
   ngOnInit() {
+  }
+
+
+  //==== Cerrar sesion ====
+  signOut() {
+    this.firebaseSvc.signOut();
   }
 
 }
