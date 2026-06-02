@@ -1,6 +1,7 @@
-import { Component, Input, OnInit } from '@angular/core';
+import { Component, inject, Input, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { IonicModule } from '@ionic/angular';
+import { Utils } from 'src/app/services/utils';
 
 @Component({
   selector: 'app-header',
@@ -16,9 +17,15 @@ export class HeaderComponent implements OnInit {
 
   @Input() title!: string;
   @Input() backButton!: string;
+  @Input() isModal!: boolean;
 
-  constructor() { }
+  utilsSvc = inject(Utils);
+
 
   ngOnInit() { }
+
+  dismissModal() {
+    this.utilsSvc.dismissModal();
+  }
 
 }

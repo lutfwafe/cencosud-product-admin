@@ -1,0 +1,241 @@
+.main-container {
+  padding: 16px;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+// ==== Flexbox Utilities ====
+.d-flex {
+  display: flex !important;
+}
+.align-items-center {
+  align-items: center !important;
+}
+.justify-content-between {
+  justify-content: space-between !important;
+}
+.pb-3 {
+  padding-bottom: 12px !important;
+}
+
+// ==== Panel de Estadísticas (Dashboard Stats) ====
+.stats-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  margin-bottom: 20px;
+
+  @media (min-width: 576px) {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.stat-card {
+  margin: 0;
+  border-radius: 16px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+  border: 1px solid rgba(0, 0, 0, 0.03);
+  transition: transform 0.2s ease;
+
+  &:hover {
+    transform: translateY(-2px);
+  }
+
+  ion-card-content {
+    padding: 16px 20px;
+  }
+}
+
+.profits-card {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: white;
+
+  .stat-label {
+    color: rgba(255, 255, 255, 0.85);
+  }
+
+  .stat-value {
+    color: white;
+  }
+
+  .stat-icon-wrapper {
+    background: rgba(255, 255, 255, 0.2);
+    color: white;
+  }
+}
+
+.items-card {
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  color: white;
+
+  .stat-label {
+    color: rgba(255, 255, 255, 0.85);
+  }
+
+  .stat-value {
+    color: white;
+  }
+
+  .stat-icon-wrapper {
+    background: rgba(255, 255, 255, 0.2);
+    color: white;
+  }
+}
+
+.stat-info {
+  .stat-label {
+    font-size: 0.85rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    display: block;
+    margin-bottom: 4px;
+  }
+
+  .stat-value {
+    font-size: 1.8rem;
+    font-weight: 700;
+    margin: 0;
+  }
+}
+
+.stat-icon-wrapper {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 1.5rem;
+}
+
+// ==== Centered & Empty States ====
+.center-content {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  min-height: 350px;
+}
+
+.empty-state {
+  padding: 40px 20px;
+
+  .empty-icon-wrapper {
+    width: 80px;
+    height: 80px;
+    border-radius: 50%;
+    background: rgba(var(--ion-color-primary-rgb), 0.1);
+    color: var(--ion-color-primary);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 3rem;
+    margin-bottom: 20px;
+  }
+
+  h2 {
+    font-size: 1.5rem;
+    font-weight: 700;
+    margin: 0 0 10px 0;
+    color: var(--ion-color-dark);
+  }
+
+  p {
+    max-width: 400px;
+    font-size: 0.95rem;
+    color: var(--ion-color-medium);
+    margin: 0 0 20px 0;
+    line-height: 1.4;
+  }
+
+  ion-button {
+    --border-radius: 12px;
+    --box-shadow: 0 4px 12px rgba(var(--ion-color-primary-rgb), 0.3);
+    font-weight: 600;
+  }
+}
+
+// ==== Tarjetas de Productos (Product Cards) ====
+.product-card {
+  margin: 0 0 16px 0;
+  border-radius: 18px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05);
+  border: 1px solid rgba(0, 0, 0, 0.02);
+  background: white;
+  overflow: hidden;
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.25s ease;
+
+  &:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  }
+}
+
+.product-image-wrapper {
+  position: relative;
+  width: 100%;
+  padding-top: 80%; // Ratio 5:4
+  background: #f3f4f6;
+  overflow: hidden;
+
+  .product-img {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 0.4s ease;
+  }
+
+  &:hover .product-img {
+    transform: scale(1.05);
+  }
+}
+
+.product-title {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--ion-color-dark);
+  line-height: 1.3;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.product-details {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #f1f5f9;
+
+  .price-tag {
+    font-size: 1.25rem;
+    font-weight: 800;
+    color: var(--ion-color-primary);
+  }
+
+  .sales-tag {
+    font-size: 0.85rem;
+    color: var(--ion-color-medium);
+  }
+}
+
+.product-actions {
+  .action-btn {
+    --padding-start: 8px;
+    --padding-end: 8px;
+    font-weight: 600;
+    margin: 0;
+  }
+}
+
+// ==== Botón Flotante ====
+ion-fab-button {
+  --box-shadow: 0 4px 16px rgba(var(--ion-color-primary-rgb), 0.4);
+}
