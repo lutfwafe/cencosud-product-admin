@@ -4,66 +4,51 @@
   <div class="d-flex-center">
     <form [formGroup]="form" class="auth-form" (ngSubmit)="submit()" (keypress.enter)="submit()">
 
-      <!-- ==== Imagen del Producto ==== -->
-      <div class="image-container ion-text-center">
-        <div *ngIf="form.value.image" class="avatar-wrapper">
-          <img [src]="form.value.image" class="avatar-img" alt="Imagen del producto" />
-          <ion-button (click)="takeImage()" mode="ios" size="small" color="light" class="btn-change-image">
-            Cambiar Imagen
-            <ion-icon slot="end" name="camera-outline"></ion-icon>
-          </ion-button>
-        </div>
-
-        <div *ngIf="!form.value.image" class="image-placeholder" (click)="takeImage()">
-          <ion-icon name="image-outline" class="placeholder-icon"></ion-icon>
-          <p>Seleccionar Imagen del Producto</p>
-        </div>
-      </div>
-
-      <div class="validators ion-margin-bottom" *ngIf="form.controls.image.errors && form.controls.image.touched">
-        <div *ngIf="form.controls.image.errors?.['required']">La imagen es requerida</div>
-      </div>
-
-      <!-- ==== Nombre del Producto ==== -->
-      <app-custom-input 
-        icon="person-outline" 
-        [control]="form.controls.name" 
-        type="text" 
-        label="Nombre del Producto">
+      <app-custom-input icon="cube-outline" [control]="form.controls.name" type="text"
+        label="Descripción / Nombre del Producto">
       </app-custom-input>
-
       <div class="validators" *ngIf="form.controls.name.errors && form.controls.name.touched">
         <div *ngIf="form.controls.name.errors?.['required']">El nombre es requerido</div>
-        <div *ngIf="form.controls.name.errors?.['minlength']">El nombre debe tener al menos 4 caracteres</div>
+        <div *ngIf="form.controls.name.errors?.['minlength']">Debe tener al menos 4 caracteres</div>
       </div>
 
-      <!-- ==== Precio del Producto ==== -->
-      <app-custom-input 
-        icon="pricetag-outline" 
-        [control]="form.controls.price" 
-        type="number" 
-        label="Precio">
+      <app-custom-input icon="document-text-outline" [control]="form.controls.sap" type="text" label="Artículo SAP">
       </app-custom-input>
-
-      <div class="validators" *ngIf="form.controls.price.errors && form.controls.price.touched">
-        <div *ngIf="form.controls.price.errors?.['required']">El precio es requerido</div>
-        <div *ngIf="form.controls.price.errors?.['min']">El precio mínimo debe ser 0</div>
+      <div class="validators" *ngIf="form.controls.sap.errors && form.controls.sap.touched">
+        <div *ngIf="form.controls.sap.errors?.['required']">El código SAP es requerido</div>
       </div>
 
-      <!-- ==== Unidades Vendidas del Producto ==== -->
-      <app-custom-input 
-        icon="bar-chart-outline" 
-        [control]="form.controls.soldUnits" 
-        type="number" 
-        label="Unidades Vendidas">
+      <app-custom-input icon="barcode-outline" [control]="form.controls.ean" type="text" label="Código de Barra (EAN)">
+      </app-custom-input>
+      <div class="validators" *ngIf="form.controls.ean.errors && form.controls.ean.touched">
+        <div *ngIf="form.controls.ean.errors?.['required']">El código EAN es requerido</div>
+      </div>
+
+      <app-custom-input icon="git-commit-outline" [control]="form.controls.dun14" type="text"
+        label="DUN 14 (Código Caja)">
       </app-custom-input>
 
+      <app-custom-input icon="location-outline" [control]="form.controls.location" type="text"
+        label="Ubicación (Rack / Módulo)">
+      </app-custom-input>
+      <div class="validators" *ngIf="form.controls.location.errors && form.controls.location.touched">
+        <div *ngIf="form.controls.location.errors?.['required']">La ubicación física es requerida</div>
+      </div>
+
+      <app-custom-input icon="copy-outline" [control]="form.controls.stock" type="number" label="Stock Disponible">
+      </app-custom-input>
+      <div class="validators" *ngIf="form.controls.stock.errors && form.controls.stock.touched">
+        <div *ngIf="form.controls.stock.errors?.['required']">El stock es requerido</div>
+        <div *ngIf="form.controls.stock.errors?.['min']">El stock mínimo debe ser 0</div>
+      </div>
+
+      <app-custom-input icon="bar-chart-outline" [control]="form.controls.soldUnits" type="number"
+        label="Unidades Auditadas / Vendidas">
+      </app-custom-input>
       <div class="validators" *ngIf="form.controls.soldUnits.errors && form.controls.soldUnits.touched">
-        <div *ngIf="form.controls.soldUnits.errors?.['required']">Las unidades vendidas son requeridas</div>
-        <div *ngIf="form.controls.soldUnits.errors?.['min']">El valor mínimo debe ser 0</div>
+        <div *ngIf="form.controls.soldUnits.errors?.['required']">Las unidades son requeridas</div>
       </div>
 
-      <!-- ==== Botón de Guardar ==== -->
       <ion-button expand="block" mode="ios" class="submit ion-margin-top" type="submit" [disabled]="form.invalid">
         {{ product ? 'Guardar Cambios' : 'Agregar Producto' }}
         <ion-icon slot="end" name="checkmark-circle-outline"></ion-icon>

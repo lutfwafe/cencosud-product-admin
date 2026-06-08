@@ -1,25 +1,31 @@
 import { Injectable, inject } from '@angular/core';
 
-// ===== Firebase =====
-import { AngularFireAuth } from '@angular/fire/compat/auth';
+// 👇 1. Importamos las funciones de inicialización nativas y el entorno
+import { initializeApp, getApps } from 'firebase/app';
+import { environment } from 'src/environments/environment';
+
+// ===== Firebase Auth =====
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, sendPasswordResetEmail } from 'firebase/auth';
 import { User } from '../models/user.model';
-import { AngularFirestore } from '@angular/fire/compat/firestore';
-import { getFirestore, setDoc, doc, getDoc, addDoc, collection, updateDoc, deleteDoc, getDocs } from '@angular/fire/firestore';
+
+// ===== Firebase Firestore =====
+import { getFirestore, setDoc, doc, getDoc, addDoc, collection, updateDoc, deleteDoc, getDocs } from 'firebase/firestore';
 import { Utils } from './utils';
+
+// 👇 2. INICIALIZACIÓN INMEDIATA: Forzamos la creación de la App de Firebase 
+// en cuanto el archivo es leído por el navegador, adelantándonos a los guardianes.
+if (!getApps().length) {
+  initializeApp(environment.firebaseConfig);
+}
 
 @Injectable({
   providedIn: 'root',
 })
 export class FirebaseService {
 
-  auth = inject(AngularFireAuth);
-  firestore = inject(AngularFirestore);
   utilsSvc = inject(Utils);
 
-
-
-  //===== Autenticacion =====
+  //===== Autenticación =====
 
   getAuth() {
     return getAuth();
@@ -37,23 +43,22 @@ export class FirebaseService {
 
   //== Actualizar usuario ==
   updateUser(displayName: string) {
-    return updateProfile(getAuth().currentUser, { displayName })
+    return updateProfile(getAuth().currentUser!, { displayName });
   }
+
   //==== Enviar mail para restablecer contraseña ====
   sendRecoveryEmail(email: string) {
     return sendPasswordResetEmail(getAuth(), email);
   }
 
-  //==== Cerrar sesion ====
+  //==== Cerrar sesión ====
   signOut() {
     getAuth().signOut();
     localStorage.removeItem('user');
     this.utilsSvc.routerLink('/auth');
   }
 
-
-
-  // =========== Base de datos ===========
+  // =========== Base de Datos (Firestore Nativo) ===========
 
   // ===== Obtener colección =====
   getCollection(path: string) {

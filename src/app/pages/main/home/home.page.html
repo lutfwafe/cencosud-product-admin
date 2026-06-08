@@ -2,35 +2,19 @@
 
 <ion-content [fullscreen]="true">
 
-  <!-- ==== Refrescar por Arrastre (Pull to Refresh) ==== -->
   <ion-refresher slot="fixed" (ionRefresh)="doRefresh($event)">
     <ion-refresher-content></ion-refresher-content>
   </ion-refresher>
 
   <div class="main-container">
 
-    <!-- ==== Panel de Estadísticas (Dashboard Stats) ==== -->
     <div class="stats-grid" *ngIf="!loadingProducts && products.length > 0">
-      
-      <!-- Ganancias Totales -->
+
       <ion-card class="stat-card profits-card">
         <ion-card-content class="d-flex align-items-center justify-content-between">
           <div class="stat-info">
-            <span class="stat-label">Ganancias Totales</span>
-            <h2 class="stat-value">{{ getProfits() | currency:'USD':'symbol':'1.2-2' }}</h2>
-          </div>
-          <div class="stat-icon-wrapper">
-            <ion-icon name="wallet-outline"></ion-icon>
-          </div>
-        </ion-card-content>
-      </ion-card>
-
-      <!-- Total de Productos -->
-      <ion-card class="stat-card items-card">
-        <ion-card-content class="d-flex align-items-center justify-content-between">
-          <div class="stat-info">
-            <span class="stat-label">Productos</span>
-            <h2 class="stat-value">{{ products.length }}</h2>
+            <span class="stat-label">Total Unidades Stock</span>
+            <h2 class="stat-value">{{ getTotalStock() }} unds</h2>
           </div>
           <div class="stat-icon-wrapper">
             <ion-icon name="cube-outline"></ion-icon>
@@ -38,64 +22,87 @@
         </ion-card-content>
       </ion-card>
 
+      <ion-card class="stat-card items-card">
+        <ion-card-content class="d-flex align-items-center justify-content-between">
+          <div class="stat-info">
+            <span class="stat-label">SKUs Registrados</span>
+            <h2 class="stat-value">{{ products.length }}</h2>
+          </div>
+          <div class="stat-icon-wrapper">
+            <ion-icon name="list-outline"></ion-icon>
+          </div>
+        </ion-card-content>
+      </ion-card>
+
     </div>
 
-    <!-- ==== Pantalla de Carga (Spinner) ==== -->
     <div class="center-content py-5" *ngIf="loadingProducts">
       <ion-spinner name="crescent" color="primary"></ion-spinner>
       <p class="text-muted ion-margin-top">Cargando inventario...</p>
     </div>
 
-    <!-- ==== Estado Vacío (Empty State) ==== -->
     <div class="center-content empty-state py-5" *ngIf="!loadingProducts && products.length === 0">
       <div class="empty-icon-wrapper">
         <ion-icon name="alert-circle-outline"></ion-icon>
       </div>
       <h2>No hay productos</h2>
-      <p>Aún no has registrado ningún producto. ¡Presiona el botón de agregar para crear uno nuevo!</p>
+      <p>Aún no has registrado ningún artículo SAP. ¡Presiona el botón para iniciar la carga!</p>
       <ion-button (click)="addUpdateProduct()" mode="ios" fill="solid" color="primary" class="ion-margin-top">
         Crear tu primer producto
         <ion-icon slot="end" name="add"></ion-icon>
       </ion-button>
     </div>
 
-    <!-- ==== Listado de Productos ==== -->
     <div class="products-container" *ngIf="!loadingProducts && products.length > 0">
-      
+
       <ion-grid>
         <ion-row>
           <ion-col size="12" size-sm="6" size-md="4" size-lg="3" *ngFor="let product of products">
-            
+
             <ion-card class="product-card">
-              <div class="product-image-wrapper">
-                <img [src]="product.image" alt="{{ product.name }}" class="product-img" />
-              </div>
-              
-              <ion-card-header class="ion-no-padding ion-padding-horizontal ion-padding-top">
-                <ion-card-title class="product-title">{{ product.name }}</ion-card-title>
+
+              <ion-card-header class="ion-padding-horizontal" style="padding-top: 18px;">
+                <ion-card-title class="product-title"
+                  style="font-size: 1.1rem; font-weight: bold; color: var(--ion-color-dark);">
+                  {{ product.name }}
+                </ion-card-title>
               </ion-card-header>
 
               <ion-card-content class="ion-padding-horizontal pb-3">
-                <div class="product-details">
-                  <div class="price-tag">
-                    {{ product.price | currency:'USD':'symbol':'1.2-2' }}
+
+                <div class="product-details"
+                  style="display: block; border-bottom: 1px solid #f1f5f9; padding-bottom: 10px; font-size: 0.85rem; line-height: 1.5;">
+                  <div>SAP: <strong style="color: var(--ion-color-dark);">{{ product.sap }}</strong></div>
+                  <div>EAN: <span class="text-muted">{{ product.ean }}</span></div>
+                  <div *ngIf="product.dun14">DUN14: <span class="text-muted">{{ product.dun14 }}</span></div>
+
+                  <div
+                    style="margin-top: 6px; color: var(--ion-color-primary); font-weight: bold; display: flex; align-items: center; gap: 4px;">
+                    <ion-icon name="location-outline"></ion-icon>
+                    Ubicación: {{ product.location }}
                   </div>
-                  <div class="sales-tag">
-                    Ventas: <strong>{{ product.soldUnits }}</strong>
+
+                  <div class="d-flex justify-content-between"
+                    style="margin-top: 8px; padding-top: 6px; border-top: 1px dashed #e2e8f0; font-size: 0.8rem;">
+                    <div>Stock: <strong style="color: #059669; font-size: 0.9rem;">{{ product.stock }} unds</strong>
+                    </div>
+                    <div>Ventas/Aud: <strong>{{ product.soldUnits }}</strong></div>
                   </div>
                 </div>
 
-                <!-- Botones de Acción -->
                 <div class="product-actions d-flex justify-content-between ion-margin-top">
-                  <ion-button (click)="addUpdateProduct(product)" fill="clear" size="small" color="primary" class="action-btn">
+                  <ion-button (click)="addUpdateProduct(product)" fill="clear" size="small" color="primary"
+                    class="action-btn">
                     <ion-icon slot="start" name="create-outline"></ion-icon>
                     Editar
                   </ion-button>
-                  <ion-button (click)="confirmDeleteProduct(product)" fill="clear" size="small" color="danger" class="action-btn">
+                  <ion-button (click)="confirmDeleteProduct(product)" fill="clear" size="small" color="danger"
+                    class="action-btn">
                     <ion-icon slot="start" name="trash-outline"></ion-icon>
                     Eliminar
                   </ion-button>
                 </div>
+
               </ion-card-content>
             </ion-card>
 
@@ -107,8 +114,7 @@
 
   </div>
 
-  <!-- ==== Botón Flotante para Agregar Producto ==== -->
-  <ion-fab vertical="bottom" horizontal="end" slot="fixed" *ngIf="!loadingProducts && products.length > 0">
+  <ion-fab vertical="bottom" horizontal="end" slot="fixed" *ngIf="!loadingProducts">
     <ion-fab-button (click)="addUpdateProduct()" mode="ios">
       <ion-icon name="add"></ion-icon>
     </ion-fab-button>

@@ -64,44 +64,47 @@ export class AuthPage implements OnInit {
 
 
   async getUserInfo(uid: string) {
-    if (this.form.valid) {
+    const loading = await this.utilsSvc.loading();
+    await loading.present();
 
-      const loading = await this.utilsSvc.loading();
-      await loading.present();
+    let path = `users/${uid}`;
 
-      let path = `users/${uid}`;
+    this.FirebaseSvc.getDocument(path).then(async (user: any) => {
 
-
-
-      this.FirebaseSvc.getDocument(path).then((user: User) => {
-
+      if (user) {
+        // Si el perfil ya existe en Firestore, entra directo
         this.utilsSvc.saveInLocalStorage('user', user);
         this.utilsSvc.routerLink('/main/home');
         this.form.reset();
+      } else {
+        // 👇 SI EL USUARIO ES NUEVO: Le creamos su perfil en Firestore automáticamente
+        const email = this.form.value.email;
+        const defaultName = email ? email.split('@')[0] : 'Usuario';
 
-        this.utilsSvc.presentToast({
-          message: `Bienvenido ${user.name}`,
-          duration: 1500,
-          color: 'primary',
-          position: 'middle',
-          icon: 'person-circle-outline'
-        })
+        const newProfile = {
+          uid: uid,
+          email: email,
+          name: this.FirebaseSvc.getAuth().currentUser?.displayName || defaultName
+        };
 
+        // Guardamos en la base de datos y en el teléfono, y lo dejamos pasar
+        await this.FirebaseSvc.setDocument(path, newProfile);
+        this.utilsSvc.saveInLocalStorage('user', newProfile);
+        this.utilsSvc.routerLink('/main/home');
+        this.form.reset();
+      }
 
-      }).catch(error => {
-        console.log(error);
-
-        this.utilsSvc.presentToast({
-          message: error.message,
-          duration: 2500,
-          color: 'primary',
-          position: 'middle',
-          icon: 'alert-circle-outline'
-        })
-
-      }).finally(() => {
-        loading.dismiss();
-      })
-    }
+    }).catch(error => {
+      console.log(error);
+      this.utilsSvc.presentToast({
+        message: error.message,
+        duration: 2500,
+        color: 'primary',
+        position: 'middle',
+        icon: 'alert-circle-outline'
+      });
+    }).finally(() => {
+      loading.dismiss();
+    });
   }
 }

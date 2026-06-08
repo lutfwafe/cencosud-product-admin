@@ -9,7 +9,7 @@ import { SharedModule } from 'src/app/shared/shared-module';
 import { Product } from 'src/app/models/product.model';
 import { User } from 'src/app/models/user.model';
 import { addIcons } from 'ionicons';
-import { add, createOutline, trashOutline, walletOutline, cubeOutline, alertCircleOutline } from 'ionicons/icons';
+import { add, createOutline, trashOutline, walletOutline, cubeOutline, alertCircleOutline, documentTextOutline, barcodeOutline, locationOutline, listOutline } from 'ionicons/icons';
 
 @Component({
   selector: 'app-home',
@@ -26,7 +26,7 @@ export class HomePage implements OnInit {
   loadingProducts: boolean = true;
 
   constructor() {
-    addIcons({ add, createOutline, trashOutline, walletOutline, cubeOutline, alertCircleOutline });
+    addIcons({ add, createOutline, trashOutline, cubeOutline, alertCircleOutline, documentTextOutline, barcodeOutline, locationOutline, listOutline });
   }
 
   ngOnInit() {
@@ -43,8 +43,17 @@ export class HomePage implements OnInit {
 
   // ==== Obtener lista de productos de Firestore ====
   getProducts() {
+    const currentUser = this.user();
+
+    // 👇 Si no hay un usuario válido, evitamos el choque del código
+    if (!currentUser || !currentUser.uid) {
+      this.loadingProducts = false;
+      this.signOut();
+      return;
+    }
+
     this.loadingProducts = true;
-    const path = `users/${this.user().uid}/products`;
+    const path = `users/${currentUser.uid}/products`;
 
     this.firebaseSvc.getCollection(path).then(res => {
       this.products = res.docs.map(doc => {
@@ -82,9 +91,10 @@ export class HomePage implements OnInit {
     this.firebaseSvc.signOut();
   }
 
-  // ==== Calcular ganancias totales del inventario (Ventas x Precio) ====
-  getProfits() {
-    return this.products.reduce((index, product) => index + (product.price * product.soldUnits), 0);
+
+  //  AGREGA esta función para sumar las unidades totales del inventario:
+  getTotalStock() {
+    return this.products.reduce((sum, product) => sum + (product.stock || 0), 0);
   }
 
   // ==== Abrir modal para agregar o actualizar producto ====
@@ -131,7 +141,7 @@ export class HomePage implements OnInit {
 
     this.firebaseSvc.deleteDocument(path).then(async () => {
       this.products = this.products.filter(p => p.id !== product.id);
-      
+
       this.utilsSvc.presentToast({
         message: 'Producto eliminado exitosamente',
         duration: 1500,

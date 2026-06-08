@@ -42,7 +42,15 @@ export class Utils {
 
   //==== Obtiene un elemento desde localstorage ====
   getFromLocalStorage(key: string) {
-    return JSON.parse(localStorage.getItem(key))
+    const item = localStorage.getItem(key);
+    if (!item || item === 'undefined' || item === 'null') {
+      return null;
+    }
+    try {
+      return JSON.parse(item);
+    } catch (error) {
+      return null;
+    }
   }
 
   // ============ Modal ============
@@ -57,5 +65,7 @@ export class Utils {
   dismissModal(data?: any) {
     return this.modalCtrl.dismiss(data);
   }
+
+
 
 }

@@ -1,7 +1,10 @@
 export interface Product {
     id?: string;
-    image: string; // Base64 string
     name: string;
-    price: number;
+    sap: string;        // Artículo SAP (Código Cencosud)
+    ean: string;        // Código de barra de la unidad
+    dun14?: string;     // Código de barra de la caja / bulto (Opcional)
+    location: string;   // Ubicación física (Ej: RACK-A01, MOD-05)
+    stock: number;
     soldUnits: number;
 }
