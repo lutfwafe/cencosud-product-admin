@@ -2,19 +2,20 @@
   <ion-toolbar color="primary">
 
     <ion-buttons slot="start">
-      <!--====== Back Button ======-->
       <ion-back-button *ngIf="backButton" [defaultHref]="backButton"></ion-back-button>
-      <!--====== Dismiss Modal ======-->
+
       <ion-button (click)="dismissModal()" *ngIf="isModal">
         <ion-icon name="close-circle-outline"></ion-icon>
       </ion-button>
+
+      <ion-menu-button *ngIf="!backButton && !isModal"></ion-menu-button>
     </ion-buttons>
 
     <ion-title>
       <strong>
         {{ title }}
       </strong>
-      <div class=" admin">
+      <div class="admin">
         Admin
       </div>
     </ion-title>

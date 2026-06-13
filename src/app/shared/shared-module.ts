@@ -7,24 +7,30 @@ import { IonicModule } from '@ionic/angular';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { AddUpdateProductComponent } from './components/add-update-product/add-update-product.component';
 
+// 👇 1. IMPORTAMOS EL NUEVO COMPONENTE DE GESTIÓN DE STOCK
+import { ManageStockComponent } from './components/manage-stock/manage-stock.component';
+
 @NgModule({
-  declarations: [], // <-- 1. ¡Esto debe quedar vacío!
+  declarations: [], // <-- ¡Esto se mantiene vacío para componentes Standalone!
   exports: [
     HeaderComponent,
     CustomInputComponent,
     LogoComponent,
-    AddUpdateProductComponent
+    AddUpdateProductComponent,
+    // 👇 2. EXPORTAMOS EL COMPONENTE PARA QUE OTRAS PÁGINAS (COMO EL HOME) LO PUEDAN USAR
+    ManageStockComponent
   ],
   imports: [
     CommonModule,
     IonicModule,
     ReactiveFormsModule,
     FormsModule,
-    // 👇 2. Mueve los componentes aquí 👇
     HeaderComponent,
     CustomInputComponent,
     LogoComponent,
-    AddUpdateProductComponent
+    AddUpdateProductComponent,
+    // 👇 3. IMPORTAMOS EL COMPONENTE DENTRO DEL MÓDULO COMPARTIDO
+    ManageStockComponent
   ]
 })
 export class SharedModule { }

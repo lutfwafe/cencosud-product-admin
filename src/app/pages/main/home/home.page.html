@@ -36,6 +36,17 @@
 
     </div>
 
+    <div *ngIf="!loadingProducts && products.length > 0"
+      style="display: flex; align-items: center; gap: 8px; margin-bottom: 15px;">
+      <ion-searchbar [(ngModel)]="searchQuery" placeholder="Buscar por Nombre o SAP..." animated="true" mode="ios"
+        style="padding: 0; flex: 1;">
+      </ion-searchbar>
+      <ion-button (click)="scanToSearch()" fill="solid" color="primary" mode="ios"
+        style="height: 44px; margin: 0; --border-radius: 10px;">
+        <ion-icon slot="icon-only" name="scan-outline"></ion-icon>
+      </ion-button>
+    </div>
+
     <div class="center-content py-5" *ngIf="loadingProducts">
       <ion-spinner name="crescent" color="primary"></ion-spinner>
       <p class="text-muted ion-margin-top">Cargando inventario...</p>
@@ -53,11 +64,18 @@
       </ion-button>
     </div>
 
-    <div class="products-container" *ngIf="!loadingProducts && products.length > 0">
+    <div class="center-content py-5" *ngIf="!loadingProducts && products.length > 0 && filteredProducts.length === 0"
+      style="min-height: 200px;">
+      <ion-icon name="alert-circle-outline" style="font-size: 3rem; color: var(--ion-color-medium);"></ion-icon>
+      <h3 style="margin-top: 10px; font-weight: 600; color: var(--ion-color-dark);">Sin resultados</h3>
+      <p class="text-muted">No encontramos coincidencias para "{{ searchQuery }}"</p>
+    </div>
+
+    <div class="products-container" *ngIf="!loadingProducts && filteredProducts.length > 0">
 
       <ion-grid>
         <ion-row>
-          <ion-col size="12" size-sm="6" size-md="4" size-lg="3" *ngFor="let product of products">
+          <ion-col size="12" size-sm="6" size-md="4" size-lg="3" *ngFor="let product of filteredProducts">
 
             <ion-card class="product-card">
 

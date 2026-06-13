@@ -1,0 +1,64 @@
+<app-header [isModal]="true" title="Movimientos de Stock"></app-header>
+
+<ion-content class="ion-padding">
+  <div class="auth-form" style="margin: 0 auto; max-width: 500px;">
+
+    <p class="text-muted ion-text-center">Escanea el código de barras del producto para ajustar sus unidades en el rack.
+    </p>
+
+    <ion-button (click)="scanProduct()" expand="block" mode="ios" color="primary" class="ion-margin-bottom">
+      <ion-icon slot="start" name="scan-outline"></ion-icon>
+      Escanear Producto (EAN/DUN14)
+    </ion-button>
+
+    <ion-card *ngIf="selectedProduct" mode="ios" style="margin: 20px 0; border: 1px solid #e2e8f0; text-align: left;">
+      <ion-card-header>
+        <ion-card-subtitle color="primary" style="font-weight: bold; font-size: 0.9rem;">
+          📍 Ubicación: {{ selectedProduct.location }}
+        </ion-card-subtitle>
+        <ion-card-title style="font-size: 1.2rem; font-weight: bold; margin-top: 5px;">
+          {{ selectedProduct.name }}
+        </ion-card-title>
+      </ion-card-header>
+
+      <ion-card-content style="font-size: 0.9rem; line-height: 1.6;">
+        <div>SAP: <strong>{{ selectedProduct.sap }}</strong></div>
+        <div>EAN: <span class="text-muted">{{ selectedProduct.ean }}</span></div>
+        <div style="margin-top: 10px; font-size: 1.1rem; color: var(--ion-color-dark);">
+          Stock Actual: <strong style="color: #059669; font-size: 1.3rem;">{{ selectedProduct.stock }}</strong> unidades
+        </div>
+      </ion-card-content>
+    </ion-card>
+
+    <div *ngIf="selectedProduct" class="ion-margin-top">
+
+      <ion-item lines="none" class="custom-input" style="margin-bottom: 10px;">
+        <ion-icon color="primary" slot="start" name="copy-outline"></ion-icon>
+        <ion-input type="number" [(ngModel)]="transactionAmount" placeholder="Cantidad de unidades"
+          label="Cantidad a transaccionar" label-placement="floating" min="1">
+        </ion-input>
+      </ion-item>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 20px;">
+
+        <ion-button (click)="updateStock('inbound')" [disabled]="transactionAmount <= 0" color="success" mode="ios"
+          expand="block" style="height: 55px; font-weight: bold;">
+          <div style="display: flex; flex-direction: column; align-items: center;">
+            <span style="font-size: 0.9rem;">+ RECEPCIÓN</span>
+            <span style="font-size: 0.7rem; font-weight: normal; opacity: 0.9;">Ingresar stock</span>
+          </div>
+        </ion-button>
+
+        <ion-button (click)="updateStock('outbound')" [disabled]="transactionAmount <= 0" color="danger" mode="ios"
+          expand="block" style="height: 55px; font-weight: bold;">
+          <div style="display: flex; flex-direction: column; align-items: center;">
+            <span style="font-size: 0.9rem;">- PICKING</span>
+            <span style="font-size: 0.7rem; font-weight: normal; opacity: 0.9;">Completar pedido</span>
+          </div>
+        </ion-button>
+
+      </div>
+    </div>
+
+  </div>
+</ion-content>

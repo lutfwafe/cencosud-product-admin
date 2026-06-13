@@ -9,7 +9,15 @@ import { SharedModule } from 'src/app/shared/shared-module';
 import { Product } from 'src/app/models/product.model';
 import { User } from 'src/app/models/user.model';
 import { addIcons } from 'ionicons';
-import { add, createOutline, trashOutline, walletOutline, cubeOutline, alertCircleOutline, documentTextOutline, barcodeOutline, locationOutline, listOutline } from 'ionicons/icons';
+import {
+  add, createOutline, trashOutline, cubeOutline, alertCircleOutline,
+  documentTextOutline, barcodeOutline, locationOutline, listOutline, searchOutline, scanOutline
+} from 'ionicons/icons';
+
+import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
+
+// IMPORTAMOS EL NUEVO COMPONENTE DE GESTIÓN DE STOCK
+import { ManageStockComponent } from 'src/app/shared/components/manage-stock/manage-stock.component';
 
 @Component({
   selector: 'app-home',
@@ -22,30 +30,32 @@ export class HomePage implements OnInit {
 
   firebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils);
+
   products: Product[] = [];
   loadingProducts: boolean = true;
 
+  searchQuery: string = '';
+
   constructor() {
-    addIcons({ add, createOutline, trashOutline, cubeOutline, alertCircleOutline, documentTextOutline, barcodeOutline, locationOutline, listOutline });
+    addIcons({
+      add, createOutline, trashOutline, cubeOutline, alertCircleOutline,
+      documentTextOutline, barcodeOutline, locationOutline, listOutline, searchOutline, scanOutline
+    });
   }
 
-  ngOnInit() {
-  }
+  ngOnInit() { }
 
   ionViewWillEnter() {
     this.getProducts();
   }
 
-  // ==== Obtener datos del usuario desde LocalStorage ====
   user(): User {
     return this.utilsSvc.getFromLocalStorage('user');
   }
 
-  // ==== Obtener lista de productos de Firestore ====
+  // 👇 1. MODIFICAMOS LA CARGA DE PRODUCTOS (RUTA GLOBAL)
   getProducts() {
     const currentUser = this.user();
-
-    // 👇 Si no hay un usuario válido, evitamos el choque del código
     if (!currentUser || !currentUser.uid) {
       this.loadingProducts = false;
       this.signOut();
@@ -53,7 +63,8 @@ export class HomePage implements OnInit {
     }
 
     this.loadingProducts = true;
-    const path = `users/${currentUser.uid}/products`;
+    // ANTES: const path = `users/${currentUser.uid}/products`;
+    const path = 'products'; // 🟢 AHORA: Apunta a la colección unificada de Firestore
 
     this.firebaseSvc.getCollection(path).then(res => {
       this.products = res.docs.map(doc => {
@@ -69,9 +80,54 @@ export class HomePage implements OnInit {
     });
   }
 
-  // ==== Pull-to-Refresh ====
+  get filteredProducts(): Product[] {
+    if (!this.searchQuery.trim()) {
+      return this.products;
+    }
+
+    const query = this.searchQuery.toLowerCase().trim();
+
+    return this.products.filter(product => {
+      return (
+        product.name.toLowerCase().includes(query) ||
+        product.sap.toLowerCase().includes(query) ||
+        product.ean.toLowerCase().includes(query) ||
+        (product.dun14 && product.dun14.toLowerCase().includes(query))
+      );
+    });
+  }
+
+  async scanToSearch() {
+    const status = await BarcodeScanner.checkPermissions();
+    if (status.camera !== 'granted') {
+      await BarcodeScanner.requestPermissions();
+    }
+
+    try {
+      const { barcodes } = await BarcodeScanner.scan({
+        formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf]
+      });
+
+      if (barcodes.length > 0) {
+        this.searchQuery = barcodes[0].displayValue;
+
+        this.utilsSvc.presentToast({
+          message: `Filtrado por código: ${this.searchQuery}`,
+          duration: 1500,
+          color: 'success',
+          position: 'top'
+        });
+      }
+    } catch (error) {
+      console.error('Error al escanear para búsqueda:', error);
+    }
+  }
+
+  // 👇 2. MODIFICAMOS EL CONTROL DE REFRESCO (RUTA GLOBAL)
   doRefresh(event: any) {
-    const path = `users/${this.user().uid}/products`;
+    // ANTES: const path = `users/${this.user().uid}/products`;
+    const path = 'products'; // 🟢 AHORA: Actualiza el inventario general
+
     this.firebaseSvc.getCollection(path).then(res => {
       this.products = res.docs.map(doc => {
         return {
@@ -86,32 +142,41 @@ export class HomePage implements OnInit {
     });
   }
 
-  // ==== Cerrar sesión ====
   signOut() {
     this.firebaseSvc.signOut();
   }
 
-
-  //  AGREGA esta función para sumar las unidades totales del inventario:
   getTotalStock() {
-    return this.products.reduce((sum, product) => sum + (product.stock || 0), 0);
+    return this.products.reduce((sum, product) => sum + Number(product.stock || 0), 0);
   }
 
-  // ==== Abrir modal para agregar o actualizar producto ====
   async addUpdateProduct(product?: Product) {
     const res = await this.utilsSvc.presentModal({
       component: AddUpdateProductComponent,
       cssClass: 'add-update-modal',
-      componentProps: { product }
+      componentProps: {
+        product,
+        products: this.products
+      }
     });
 
-    // Si el modal retorna una confirmación de éxito, recargamos la lista
     if (res && res.success) {
       this.getProducts();
     }
   }
 
-  // ==== Confirmar eliminación de un producto ====
+  async openManageStock() {
+    await this.utilsSvc.presentModal({
+      component: ManageStockComponent,
+      cssClass: 'add-update-modal',
+      componentProps: {
+        products: this.products
+      }
+    });
+
+    this.getProducts();
+  }
+
   confirmDeleteProduct(product: Product) {
     this.utilsSvc.presentToast({
       message: `¿Eliminar "${product.name}"?`,
@@ -119,29 +184,25 @@ export class HomePage implements OnInit {
       color: 'warning',
       position: 'middle',
       buttons: [
-        {
-          text: 'Cancelar',
-          role: 'cancel'
-        },
+        { text: 'Cancelar', role: 'cancel' },
         {
           text: 'Eliminar',
-          handler: () => {
-            this.deleteProduct(product);
-          }
+          handler: () => { this.deleteProduct(product); }
         }
       ]
     });
   }
 
-  // ==== Eliminar producto de Firestore ====
+  // 👇 3. MODIFICAMOS LA ELIMINACIÓN DE UN SKU (RUTA GLOBAL)
   async deleteProduct(product: Product) {
-    const path = `users/${this.user().uid}/products/${product.id}`;
+    // ANTES: const path = `users/${this.user().uid}/products/${product.id}`;
+    const path = `products/${product.id}`; // 🟢 AHORA: Elimina directamente de la raíz compartida
+
     const loading = await this.utilsSvc.loading();
     await loading.present();
 
     this.firebaseSvc.deleteDocument(path).then(async () => {
       this.products = this.products.filter(p => p.id !== product.id);
-
       this.utilsSvc.presentToast({
         message: 'Producto eliminado exitosamente',
         duration: 1500,
@@ -162,5 +223,4 @@ export class HomePage implements OnInit {
       loading.dismiss();
     });
   }
-
 }

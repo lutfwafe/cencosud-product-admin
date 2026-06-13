@@ -18,15 +18,30 @@
         <div *ngIf="form.controls.sap.errors?.['required']">El código SAP es requerido</div>
       </div>
 
-      <app-custom-input icon="barcode-outline" [control]="form.controls.ean" type="text" label="Código de Barra (EAN)">
-      </app-custom-input>
+      <div style="display: flex; align-items: center; gap: 8px; width: 100%;">
+        <div style="flex: 1;">
+          <app-custom-input icon="barcode-outline" [control]="form.controls.ean" type="text"
+            label="Código de Barra (EAN)">
+          </app-custom-input>
+        </div>
+        <ion-button (click)="scanProductCode('ean')" fill="clear" color="primary" style="margin-top: 10px;">
+          <ion-icon slot="icon-only" name="scan-outline" style="font-size: 28px;"></ion-icon>
+        </ion-button>
+      </div>
       <div class="validators" *ngIf="form.controls.ean.errors && form.controls.ean.touched">
         <div *ngIf="form.controls.ean.errors?.['required']">El código EAN es requerido</div>
       </div>
 
-      <app-custom-input icon="git-commit-outline" [control]="form.controls.dun14" type="text"
-        label="DUN 14 (Código Caja)">
-      </app-custom-input>
+      <div style="display: flex; align-items: center; gap: 8px; width: 100%;">
+        <div style="flex: 1;">
+          <app-custom-input icon="git-commit-outline" [control]="form.controls.dun14" type="text"
+            label="DUN 14 (Código Caja)">
+          </app-custom-input>
+        </div>
+        <ion-button (click)="scanProductCode('dun14')" fill="clear" color="primary" style="margin-top: 10px;">
+          <ion-icon slot="icon-only" name="scan-outline" style="font-size: 28px;"></ion-icon>
+        </ion-button>
+      </div>
 
       <app-custom-input icon="location-outline" [control]="form.controls.location" type="text"
         label="Ubicación (Rack / Módulo)">

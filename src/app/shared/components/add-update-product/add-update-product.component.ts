@@ -1,15 +1,16 @@
-import { Component, Input, OnInit, inject, input } from '@angular/core';
+import { Component, Input, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, FormGroup, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { IonicModule } from '@ionic/angular';
-import { RouterModule } from '@angular/router';
 import { FirebaseService } from 'src/app/services/firebase';
-import { User } from 'src/app/models/user.model';
 import { Utils } from 'src/app/services/utils';
-import { image } from 'ionicons/icons';
 import { Product } from 'src/app/models/product.model';
 import { HeaderComponent } from '../header/header.component';
 import { CustomInputComponent } from '../custom-input/custom-input.component';
+
+import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
+import { addIcons } from 'ionicons';
+import { scanOutline } from 'ionicons/icons';
 
 @Component({
   selector: 'app-add-update-product',
@@ -21,17 +22,15 @@ import { CustomInputComponent } from '../custom-input/custom-input.component';
 export class AddUpdateProductComponent implements OnInit {
 
   @Input() product?: Product;
+  @Input() products: Product[] = [];
 
   form = new FormGroup({
     id: new FormControl(''),
     name: new FormControl('', [Validators.required, Validators.minLength(4)]),
-
-    // Campos logísticos
     sap: new FormControl('', [Validators.required, Validators.minLength(3)]),
     ean: new FormControl('', [Validators.required, Validators.minLength(7)]),
     dun14: new FormControl(''),
     location: new FormControl('', [Validators.required]),
-
     stock: new FormControl<number | null>(null, [Validators.required, Validators.min(0)]),
     soldUnits: new FormControl<number | null>(null, [Validators.required, Validators.min(0)])
   })
@@ -39,54 +38,109 @@ export class AddUpdateProductComponent implements OnInit {
   FirebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils)
 
+  constructor() {
+    addIcons({ scanOutline });
+  }
+
   ngOnInit() {
     if (this.product) {
       this.form.patchValue(this.product);
     }
   }
 
+  async scanProductCode(targetField: 'ean' | 'dun14') {
+    const status = await BarcodeScanner.checkPermissions();
+    if (status.camera !== 'granted') {
+      const request = await BarcodeScanner.requestPermissions();
+      if (request.camera !== 'granted') {
+        this.utilsSvc.presentToast({
+          message: 'Permiso de cámara denegado. No se puede usar el escáner.',
+          duration: 2500,
+          color: 'danger',
+          position: 'middle'
+        });
+        return;
+      }
+    }
+
+    try {
+      const { barcodes } = await BarcodeScanner.scan({
+        formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf]
+      });
+
+      if (barcodes.length > 0) {
+        const scannedValue = barcodes[0].displayValue;
+
+        if (targetField === 'ean') {
+          this.form.controls.ean.setValue(scannedValue);
+          this.form.controls.ean.markAsDirty();
+          this.form.controls.ean.markAsTouched();
+        } else if (targetField === 'dun14') {
+          this.form.controls.dun14.setValue(scannedValue);
+          this.form.controls.dun14.markAsDirty();
+          this.form.controls.dun14.markAsTouched();
+        }
+
+        this.utilsSvc.presentToast({
+          message: `Código detectado: ${scannedValue}`,
+          duration: 1500,
+          color: 'success',
+          position: 'top'
+        });
+      }
+    } catch (error) {
+      console.error('Error al escanear código:', error);
+      this.utilsSvc.presentToast({
+        message: 'Escaneo cancelado',
+        duration: 1200,
+        color: 'warning',
+        position: 'middle'
+      });
+    }
+  }
 
   async submit() {
     if (this.form.valid) {
 
+      const eanValue = this.form.value.ean;
+      const sapValue = this.form.value.sap;
+
+      const isDuplicate = this.products.find(p => {
+        if (this.product && p.id === this.product.id) return false;
+        return p.ean === eanValue || p.sap === sapValue;
+      });
+
+      if (isDuplicate) {
+        this.utilsSvc.presentToast({
+          message: `⚠️ Error: Este SKU ya tiene asignada la ubicación "${isDuplicate.location}"`,
+          duration: 3500,
+          color: 'danger',
+          position: 'middle'
+        });
+        return;
+      }
+
       const loading = await this.utilsSvc.loading();
       await loading.present();
 
-      // Obtenemos el usuario logueado para saber en qué carpeta guardar
-      const user = this.utilsSvc.getFromLocalStorage('user');
-      const path = `users/${user.uid}/products`;
-
-      // Duplicamos los valores para poder manipularlos sin alterar el formulario
+      // 🟢 CAMBIADO: Destino raíz unificado
+      const path = 'products';
       const data = { ...this.form.value };
-      delete data.id; // El ID lo maneja Firebase por el path o por el documento
+      delete data.id;
 
       if (this.product) {
-        // 🔄 MODO EDITAR: Actualizamos el documento existente
         this.FirebaseSvc.updateDocument(`${path}/${this.product.id}`, data).then(() => {
-          this.utilsSvc.dismissModal({ success: true }); // Le avisa al Inicio que debe refrescar la lista
-          this.utilsSvc.presentToast({
-            message: 'Producto actualizado con éxito',
-            duration: 1500,
-            color: 'success',
-            position: 'middle',
-            icon: 'checkmark-circle-outline'
-          });
+          this.utilsSvc.dismissModal({ success: true });
+          this.utilsSvc.presentToast({ message: 'Producto actualizado con éxito', duration: 1500, color: 'success', position: 'middle' });
         }).catch(error => {
           console.error(error);
           this.utilsSvc.presentToast({ message: error.message, duration: 2500, color: 'danger', position: 'middle' });
         }).finally(() => loading.dismiss());
 
       } else {
-        // ➕ MODO CREAR: Añadimos un nuevo documento a la colección
         this.FirebaseSvc.addDocument(path, data).then(() => {
-          this.utilsSvc.dismissModal({ success: true }); // Le avisa al Inicio que debe refrescar la lista
-          this.utilsSvc.presentToast({
-            message: 'Producto agregado con éxito',
-            duration: 1500,
-            color: 'success',
-            position: 'middle',
-            icon: 'checkmark-circle-outline'
-          });
+          this.utilsSvc.dismissModal({ success: true });
+          this.utilsSvc.presentToast({ message: 'Producto agregado con éxito', duration: 1500, color: 'success', position: 'middle' });
         }).catch(error => {
           console.error(error);
           this.utilsSvc.presentToast({ message: error.message, duration: 2500, color: 'danger', position: 'middle' });
@@ -94,6 +148,4 @@ export class AddUpdateProductComponent implements OnInit {
       }
     }
   }
-
-
 }
