@@ -1,0 +1,58 @@
+.bg-light {
+    --background: #f8fafc;
+}
+
+.main-container {
+    max-width: 800px;
+    margin: 0 auto;
+}
+
+.center-content {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    min-height: 200px;
+    text-align: center;
+}
+
+.chart-card {
+    border-radius: 16px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05);
+    margin: 0 0 20px 0;
+    background: white;
+}
+
+.movement-card {
+    margin: 0 0 12px 0;
+    border-radius: 14px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.03);
+    background: white;
+}
+
+.icon-wrapper {
+    width: 45px;
+    height: 45px;
+    border-radius: 12px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 24px;
+    margin-right: 15px;
+}
+
+.inbound-bg {
+    background-color: rgba(16, 220, 96, 0.15);
+}
+
+.outbound-bg {
+    background-color: rgba(240, 65, 65, 0.15);
+}
+
+.text-success {
+    color: #059669;
+}
+
+.text-danger {
+    color: #dc2626;
+}

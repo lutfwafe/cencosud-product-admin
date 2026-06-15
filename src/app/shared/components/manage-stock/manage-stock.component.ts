@@ -21,59 +21,31 @@ import { scanOutline, copyOutline } from 'ionicons/icons';
 export class ManageStockComponent implements OnInit {
 
   @Input() products: Product[] = [];
-
   selectedProduct: Product | null = null;
   transactionAmount: number = 1;
 
   firebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils);
 
-  constructor() {
-    addIcons({ scanOutline, copyOutline });
-  }
-
+  constructor() { addIcons({ scanOutline, copyOutline }); }
   ngOnInit() { }
 
   async scanProduct() {
     const status = await BarcodeScanner.checkPermissions();
-    if (status.camera !== 'granted') {
-      await BarcodeScanner.requestPermissions();
-    }
-
+    if (status.camera !== 'granted') await BarcodeScanner.requestPermissions();
     try {
-      const { barcodes } = await BarcodeScanner.scan({
-        formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf]
-      });
-
+      const { barcodes } = await BarcodeScanner.scan({ formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf] });
       if (barcodes.length > 0) {
         const code = barcodes[0].displayValue;
-
-        const found = this.products.find(p =>
-          String(p.ean).trim() === String(code).trim() ||
-          (p.dun14 && String(p.dun14).trim() === String(code).trim())
-        );
-
+        const found = this.products.find(p => String(p.ean).trim() === String(code).trim() || (p.dun14 && String(p.dun14).trim() === String(code).trim()));
         if (found) {
           this.selectedProduct = found;
           this.transactionAmount = 1;
-          this.utilsSvc.presentToast({
-            message: `Producto localizado: ${found.name}`,
-            duration: 1500,
-            color: 'success',
-            position: 'top'
-          });
         } else {
-          this.utilsSvc.presentToast({
-            message: `❌ El código ${code} no está registrado en ninguna ubicación.`,
-            duration: 3000,
-            color: 'warning',
-            position: 'middle'
-          });
+          this.utilsSvc.presentToast({ message: `❌ El código ${code} no está registrado.`, duration: 3000, color: 'warning', position: 'middle' });
         }
       }
-    } catch (error) {
-      console.error('Error al escanear en flujos de stock:', error);
-    }
+    } catch (error) { console.error(error); }
   }
 
   async updateStock(type: 'inbound' | 'outbound') {
@@ -83,16 +55,10 @@ export class ManageStockComponent implements OnInit {
     const amount = Number(this.transactionAmount);
     let newStock = currentStock;
 
-    if (type === 'inbound') {
-      newStock = currentStock + amount;
-    } else if (type === 'outbound') {
+    if (type === 'inbound') newStock = currentStock + amount;
+    else {
       if (currentStock < amount) {
-        this.utilsSvc.presentToast({
-          message: `❌ Stock insuficiente. Solo quedan ${currentStock} unidades.`,
-          duration: 3000,
-          color: 'danger',
-          position: 'middle'
-        });
+        this.utilsSvc.presentToast({ message: `❌ Stock insuficiente. Quedan ${currentStock} unds.`, duration: 3000, color: 'danger', position: 'middle' });
         return;
       }
       newStock = currentStock - amount;
@@ -101,25 +67,59 @@ export class ManageStockComponent implements OnInit {
     const loading = await this.utilsSvc.loading();
     await loading.present();
 
-    // 🟢 CAMBIADO: Ruta directa a la celda global del producto
     const path = `products/${this.selectedProduct.id}`;
 
-    this.firebaseSvc.updateDocument(path, { stock: newStock }).then(() => {
-      if (this.selectedProduct) {
-        this.selectedProduct.stock = newStock;
+    this.firebaseSvc.updateDocument(path, { stock: newStock }).then(async () => {
+      const user = this.utilsSvc.getFromLocalStorage('user');
+      const movement = {
+        date: Date.now(),
+        type: type,
+        productName: this.selectedProduct!.name,
+        sap: this.selectedProduct!.sap,
+        ean: this.selectedProduct!.ean || '-',
+        amount: amount,
+        newStock: newStock,
+        userName: user?.name || user?.email || 'Operario'
+      };
+
+      await this.firebaseSvc.addDocument('movements', movement);
+
+      // 🔍 MÓDULO DE DIAGNÓSTICO EN VIVO PARA EXCEL (POST)
+      try {
+        const { CapacitorHttp } = await import('@capacitor/core');
+        const GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbyWD_z8xRMH2VLctObdsL7SMYHDmSnyNC1jzCnPwmXoyTCXMqbU-DuPZvxxAzPPSDeh/exec';
+
+        CapacitorHttp.post({
+          url: GOOGLE_URL,
+          headers: { 'Content-Type': 'application/json' },
+          data: movement
+        }).then((response) => {
+          // Si no devuelve un código de éxito (200 o 201), te avisa qué pasó
+          if (response.status !== 200 && response.status !== 201) {
+            this.utilsSvc.presentToast({
+              message: `⚠️ Google Sheets rechazó el guardado (HTTP Status: ${response.status})`,
+              duration: 5000,
+              color: 'warning',
+              position: 'bottom'
+            });
+          }
+        }).catch(err => {
+          // Alerta directa si la petición rebota antes de llegar a los servidores de Google
+          this.utilsSvc.presentToast({
+            message: `❌ Error de red local enviando a Excel: ${err.message || JSON.stringify(err)}`,
+            duration: 5000,
+            color: 'danger',
+            position: 'bottom'
+          });
+        });
+      } catch (httpErr: any) {
+        console.error(httpErr);
       }
 
-      this.utilsSvc.presentToast({
-        message: type === 'inbound' ? `🟢 Recepción exitosa (+${amount} unds)` : `🔴 Despacho exitoso (-${amount} unds)`,
-        duration: 2000,
-        color: 'success',
-        position: 'middle'
-      });
-
+      if (this.selectedProduct) this.selectedProduct.stock = newStock;
+      this.utilsSvc.presentToast({ message: type === 'inbound' ? `🟢 Recepción exitosa (+${amount} unds)` : `🔴 Despacho exitoso (-${amount} unds)`, duration: 2000, color: 'success', position: 'middle' });
       this.transactionAmount = 1;
-
     }).catch(error => {
-      console.error(error);
       this.utilsSvc.presentToast({ message: error.message, duration: 2500, color: 'danger', position: 'middle' });
     }).finally(() => loading.dismiss());
   }

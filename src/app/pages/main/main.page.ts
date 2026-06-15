@@ -7,7 +7,8 @@ import { FirebaseService } from 'src/app/services/firebase';
 import { Product } from 'src/app/models/product.model';
 import { ManageStockComponent } from 'src/app/shared/components/manage-stock/manage-stock.component';
 import { addIcons } from 'ionicons';
-import { homeOutline, cubeOutline, logOutOutline } from 'ionicons/icons';
+// 👇 CAMBIO 1: Importamos analyticsOutline junto a los otros iconos
+import { homeOutline, cubeOutline, logOutOutline, analyticsOutline } from 'ionicons/icons';
 
 @Component({
   selector: 'app-main',
@@ -22,12 +23,13 @@ export class MainPage implements OnInit {
   firebaseSvc = inject(FirebaseService);
 
   constructor() {
-    addIcons({ homeOutline, cubeOutline, logOutOutline });
+    // 👇 CAMBIO 2: Registramos analyticsOutline dentro de addIcons para que el HTML lo reconozca
+    addIcons({ homeOutline, cubeOutline, logOutOutline, analyticsOutline });
   }
 
   ngOnInit() { }
 
-  // 🟢 CAMBIADO: Sincroniza desde la colección pública central
+  // Sincroniza desde la colección pública central
   async openStockMovement() {
     const user = this.utilsSvc.getFromLocalStorage('user');
     if (!user) return;

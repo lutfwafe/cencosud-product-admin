@@ -53,7 +53,7 @@ export class HomePage implements OnInit {
     return this.utilsSvc.getFromLocalStorage('user');
   }
 
-  // 👇 1. MODIFICAMOS LA CARGA DE PRODUCTOS (RUTA GLOBAL)
+  // 1. CARGA DE PRODUCTOS CON TOAST DE AUDITORÍA
   getProducts() {
     const currentUser = this.user();
     if (!currentUser || !currentUser.uid) {
@@ -63,8 +63,7 @@ export class HomePage implements OnInit {
     }
 
     this.loadingProducts = true;
-    // ANTES: const path = `users/${currentUser.uid}/products`;
-    const path = 'products'; // 🟢 AHORA: Apunta a la colección unificada de Firestore
+    const path = 'products'; // Colección unificada compartida
 
     this.firebaseSvc.getCollection(path).then(res => {
       this.products = res.docs.map(doc => {
@@ -74,9 +73,26 @@ export class HomePage implements OnInit {
         } as Product;
       });
       this.loadingProducts = false;
+
+      // 👇 ALERTA VISUAL: Te confirmará en pantalla cuántos ítems detectó tu teléfono 👇
+      this.utilsSvc.presentToast({
+        message: `📦 Inventario sincronizado. Productos leídos: ${res.docs.length}`,
+        duration: 2500,
+        color: 'success',
+        position: 'bottom'
+      });
+
     }).catch(error => {
       console.error(error);
       this.loadingProducts = false;
+
+      // 👇 Si llega a ocurrir un problema de red en el dispositivo, lo verás al instante 👇
+      this.utilsSvc.presentToast({
+        message: `⚠️ Error al cargar inventario: ${error.message || error}`,
+        duration: 4000,
+        color: 'danger',
+        position: 'bottom'
+      });
     });
   }
 
@@ -123,10 +139,9 @@ export class HomePage implements OnInit {
     }
   }
 
-  // 👇 2. MODIFICAMOS EL CONTROL DE REFRESCO (RUTA GLOBAL)
+  // 2. CONTROL DE REFRESCO MANUAL (PULL-TO-REFRESH)
   doRefresh(event: any) {
-    // ANTES: const path = `users/${this.user().uid}/products`;
-    const path = 'products'; // 🟢 AHORA: Actualiza el inventario general
+    const path = 'products';
 
     this.firebaseSvc.getCollection(path).then(res => {
       this.products = res.docs.map(doc => {
@@ -193,10 +208,9 @@ export class HomePage implements OnInit {
     });
   }
 
-  // 👇 3. MODIFICAMOS LA ELIMINACIÓN DE UN SKU (RUTA GLOBAL)
+  // 3. ELIMINACIÓN DE UN SKU EN LA RAÍZ GLOBAL
   async deleteProduct(product: Product) {
-    // ANTES: const path = `users/${this.user().uid}/products/${product.id}`;
-    const path = `products/${product.id}`; // 🟢 AHORA: Elimina directamente de la raíz compartida
+    const path = `products/${product.id}`;
 
     const loading = await this.utilsSvc.loading();
     await loading.present();

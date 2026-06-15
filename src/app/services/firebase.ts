@@ -1,7 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-
-// 👇 1. Importamos las funciones de inicialización nativas y el entorno
-import { initializeApp, getApps } from 'firebase/app';
+import { initializeApp, getApps, getApp } from 'firebase/app';
 import { environment } from 'src/environments/environment';
 
 // ===== Firebase Auth =====
@@ -9,14 +7,38 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, up
 import { User } from '../models/user.model';
 
 // ===== Firebase Firestore =====
-import { getFirestore, setDoc, doc, getDoc, addDoc, collection, updateDoc, deleteDoc, getDocs } from 'firebase/firestore';
+import {
+  getFirestore,
+  setDoc,
+  doc,
+  getDoc,
+  addDoc,
+  collection,
+  updateDoc,
+  deleteDoc,
+  getDocs,
+  onSnapshot,
+  initializeFirestore // <-- Requerido para reconfigurar el comportamiento de red
+} from 'firebase/firestore';
 import { Utils } from './utils';
 
-// 👇 2. INICIALIZACIÓN INMEDIATA: Forzamos la creación de la App de Firebase 
-// en cuanto el archivo es leído por el navegador, adelantándonos a los guardianes.
-if (!getApps().length) {
-  initializeApp(environment.firebaseConfig);
+// 🟢 Inicialización limpia de la aplicación core
+const app = getApps().length === 0 ? initializeApp(environment.firebaseConfig) : getApp();
+
+let db: any;
+
+try {
+  // 🟢 FORZADO ESTRICTO: Obligamos a la base de datos a comunicarse por peticiones HTTPS estándar
+  db = initializeFirestore(app, {
+    experimentalForceLongPolling: true,
+    experimentalAutoDetectLongPolling: false // Desactiva la reconexión automática a WebSockets
+  });
+} catch (e) {
+  // Si la instancia ya fue creada en la carga inicial, recuperamos la configuración existente
+  db = getFirestore(app);
 }
+
+const auth = getAuth(app);
 
 @Injectable({
   providedIn: 'root',
@@ -26,67 +48,27 @@ export class FirebaseService {
   utilsSvc = inject(Utils);
 
   //===== Autenticación =====
-
-  getAuth() {
-    return getAuth();
-  }
-
-  //== Acceder ==
-  signIn(user: User) {
-    return signInWithEmailAndPassword(getAuth(), user.email, user.password);
-  }
-
-  //== Crear usuario ==
-  signUp(user: User) {
-    return createUserWithEmailAndPassword(getAuth(), user.email, user.password);
-  }
-
-  //== Actualizar usuario ==
-  updateUser(displayName: string) {
-    return updateProfile(getAuth().currentUser!, { displayName });
-  }
-
-  //==== Enviar mail para restablecer contraseña ====
-  sendRecoveryEmail(email: string) {
-    return sendPasswordResetEmail(getAuth(), email);
-  }
-
-  //==== Cerrar sesión ====
+  getAuth() { return auth; }
+  signIn(user: User) { return signInWithEmailAndPassword(auth, user.email, user.password); }
+  signUp(user: User) { return createUserWithEmailAndPassword(auth, user.email, user.password); }
+  updateUser(displayName: string) { return updateProfile(auth.currentUser!, { displayName }); }
+  sendRecoveryEmail(email: string) { return sendPasswordResetEmail(auth, email); }
   signOut() {
-    getAuth().signOut();
+    auth.signOut();
     localStorage.removeItem('user');
     this.utilsSvc.routerLink('/auth');
   }
 
   // =========== Base de Datos (Firestore Nativo) ===========
 
-  // ===== Obtener colección =====
-  getCollection(path: string) {
-    return getDocs(collection(getFirestore(), path));
+  getCollectionRealTime(path: string, callback: (snapshot: any) => void, errorCallback: (error: any) => void) {
+    return onSnapshot(collection(db, path), callback, errorCallback);
   }
 
-  // ===== Setear un documento ====
-  setDocument(path: string, data: any) {
-    return setDoc(doc(getFirestore(), path), data);
-  }
-
-  // ===== Actualizar un documento ====
-  updateDocument(path: string, data: any) {
-    return updateDoc(doc(getFirestore(), path), data);
-  }
-
-  // ===== Eliminar un documento ====
-  deleteDocument(path: string) {
-    return deleteDoc(doc(getFirestore(), path));
-  }
-
-  // ===== Agregar un documento ====
-  addDocument(path: string, data: any) {
-    return addDoc(collection(getFirestore(), path), data);
-  }
-
-  //===== Obtener documento =====
-  async getDocument(path: string) {
-    return (await getDoc(doc(getFirestore(), path))).data();
-  }
+  getCollection(path: string) { return getDocs(collection(db, path)); }
+  setDocument(path: string, data: any) { return setDoc(doc(db, path), data); }
+  updateDocument(path: string, data: any) { return updateDoc(doc(db, path), data); }
+  deleteDocument(path: string) { return deleteDoc(doc(db, path)); }
+  addDocument(path: string, data: any) { return addDoc(collection(db, path), data); }
+  async getDocument(path: string) { return (await getDoc(doc(db, path))).data(); }
 }

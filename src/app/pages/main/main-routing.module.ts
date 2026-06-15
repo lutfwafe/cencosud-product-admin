@@ -20,6 +20,11 @@ const routes: Routes = [
       {
         path: 'profile',
         loadChildren: () => import('./profile/profile.module').then(m => m.ProfilePageModule)
+      },
+      // 👇 NUEVA RUTA: Conecta el Kardex / Historial de Google Drive
+      {
+        path: 'history',
+        loadChildren: () => import('./history/history.module').then(m => m.HistoryPageModule)
       }
     ]
   }
