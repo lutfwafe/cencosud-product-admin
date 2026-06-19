@@ -30,27 +30,18 @@ export class MainPage implements OnInit {
   ngOnInit() { }
 
   // Sincroniza desde la colección pública central
+  // Sincroniza desde la colección pública central
   async openStockMovement() {
     const user = this.utilsSvc.getFromLocalStorage('user');
     if (!user) return;
 
-    const loading = await this.utilsSvc.loading();
-    await loading.present();
+    // 🟢 CONSUMO: 0 LECTURAS ADICIONALES. Lee directamente el arreglo guardado en memoria
+    const activeProducts = this.firebaseSvc.getProductsCurrentValue();
 
-    const path = 'products';
-
-    this.firebaseSvc.getCollection(path).then(async (res) => {
-      const activeProducts = res.docs.map(doc => ({ id: doc.id, ...doc.data() } as Product));
-      loading.dismiss();
-
-      await this.utilsSvc.presentModal({
-        component: ManageStockComponent,
-        cssClass: 'add-update-modal',
-        componentProps: { products: activeProducts }
-      });
-    }).catch(error => {
-      console.error(error);
-      loading.dismiss();
+    await this.utilsSvc.presentModal({
+      component: ManageStockComponent,
+      cssClass: 'add-update-modal',
+      componentProps: { products: activeProducts }
     });
   }
 

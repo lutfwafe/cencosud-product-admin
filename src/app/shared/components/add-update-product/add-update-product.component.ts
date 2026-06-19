@@ -1,7 +1,7 @@
 import { Component, Input, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormControl, FormGroup, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
-import { IonicModule } from '@ionic/angular';
+import { IonicModule, NavParams } from '@ionic/angular';
 import { FirebaseService } from 'src/app/services/firebase';
 import { Utils } from 'src/app/services/utils';
 import { Product } from 'src/app/models/product.model';
@@ -10,7 +10,10 @@ import { CustomInputComponent } from '../custom-input/custom-input.component';
 
 import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
 import { addIcons } from 'ionicons';
-import { scanOutline } from 'ionicons/icons';
+import {
+  scanOutline, cubeOutline, documentTextOutline, barcodeOutline,
+  gitCommitOutline, locationOutline, copyOutline, barChartOutline, checkmarkCircleOutline
+} from 'ionicons/icons';
 
 @Component({
   selector: 'app-add-update-product',
@@ -37,12 +40,19 @@ export class AddUpdateProductComponent implements OnInit {
 
   FirebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils)
+  navParams = inject(NavParams);
 
   constructor() {
-    addIcons({ scanOutline });
+    addIcons({
+      scanOutline, cubeOutline, documentTextOutline, barcodeOutline,
+      gitCommitOutline, locationOutline, copyOutline, barChartOutline, checkmarkCircleOutline
+    });
   }
 
   ngOnInit() {
+
+    this.product = this.navParams.get('product');
+    this.products = this.navParams.get('products') || [];
     if (this.product) {
       this.form.patchValue(this.product);
     }
@@ -65,7 +75,7 @@ export class AddUpdateProductComponent implements OnInit {
 
     try {
       const { barcodes } = await BarcodeScanner.scan({
-        formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf]
+        formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf, BarcodeFormat.Code128, BarcodeFormat.Code39]
       });
 
       if (barcodes.length > 0) {

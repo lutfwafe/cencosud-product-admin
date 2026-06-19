@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, inject, OnInit } from '@angular/core';
+import { Component, inject, OnInit, OnDestroy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { IonicModule } from '@ionic/angular';
 import { FirebaseService } from 'src/app/services/firebase';
@@ -9,14 +9,13 @@ import { SharedModule } from 'src/app/shared/shared-module';
 import { Product } from 'src/app/models/product.model';
 import { User } from 'src/app/models/user.model';
 import { addIcons } from 'ionicons';
+import { Subscription } from 'rxjs';
 import {
   add, createOutline, trashOutline, cubeOutline, alertCircleOutline,
   documentTextOutline, barcodeOutline, locationOutline, listOutline, searchOutline, scanOutline
 } from 'ionicons/icons';
 
 import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
-
-// IMPORTAMOS EL NUEVO COMPONENTE DE GESTIÓN DE STOCK
 import { ManageStockComponent } from 'src/app/shared/components/manage-stock/manage-stock.component';
 
 @Component({
@@ -26,15 +25,16 @@ import { ManageStockComponent } from 'src/app/shared/components/manage-stock/man
   standalone: true,
   imports: [IonicModule, CommonModule, FormsModule, SharedModule]
 })
-export class HomePage implements OnInit {
+export class HomePage implements OnInit, OnDestroy {
 
   firebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils);
 
   products: Product[] = [];
   loadingProducts: boolean = true;
-
   searchQuery: string = '';
+
+  private productsSub!: Subscription;
 
   constructor() {
     addIcons({
@@ -43,66 +43,36 @@ export class HomePage implements OnInit {
     });
   }
 
-  ngOnInit() { }
+  ngOnInit() {
+    // A. Encendemos el interceptor de datos en segundo plano
+    this.firebaseSvc.initProductsListener();
 
-  ionViewWillEnter() {
-    this.getProducts();
+    // B. Nos acoplamos al flujo reactivo global
+    this.loadingProducts = true;
+    this.productsSub = this.firebaseSvc.products$.subscribe({
+      next: (updatedInventory) => {
+        this.products = updatedInventory;
+        this.loadingProducts = false;
+      },
+      error: (err) => {
+        console.error(err);
+        this.loadingProducts = false;
+      }
+    });
+  }
+
+  ngOnDestroy() {
+    if (this.productsSub) this.productsSub.unsubscribe();
   }
 
   user(): User {
     return this.utilsSvc.getFromLocalStorage('user');
   }
 
-  // 1. CARGA DE PRODUCTOS CON TOAST DE AUDITORÍA
-  getProducts() {
-    const currentUser = this.user();
-    if (!currentUser || !currentUser.uid) {
-      this.loadingProducts = false;
-      this.signOut();
-      return;
-    }
-
-    this.loadingProducts = true;
-    const path = 'products'; // Colección unificada compartida
-
-    this.firebaseSvc.getCollection(path).then(res => {
-      this.products = res.docs.map(doc => {
-        return {
-          id: doc.id,
-          ...doc.data()
-        } as Product;
-      });
-      this.loadingProducts = false;
-
-      // 👇 ALERTA VISUAL: Te confirmará en pantalla cuántos ítems detectó tu teléfono 👇
-      this.utilsSvc.presentToast({
-        message: `📦 Inventario sincronizado. Productos leídos: ${res.docs.length}`,
-        duration: 2500,
-        color: 'success',
-        position: 'bottom'
-      });
-
-    }).catch(error => {
-      console.error(error);
-      this.loadingProducts = false;
-
-      // 👇 Si llega a ocurrir un problema de red en el dispositivo, lo verás al instante 👇
-      this.utilsSvc.presentToast({
-        message: `⚠️ Error al cargar inventario: ${error.message || error}`,
-        duration: 4000,
-        color: 'danger',
-        position: 'bottom'
-      });
-    });
-  }
-
+  // 🟢 CORREGIDO: Se estructuró correctamente el filtro sin duplicaciones
   get filteredProducts(): Product[] {
-    if (!this.searchQuery.trim()) {
-      return this.products;
-    }
-
+    if (!this.searchQuery.trim()) return this.products;
     const query = this.searchQuery.toLowerCase().trim();
-
     return this.products.filter(product => {
       return (
         product.name.toLowerCase().includes(query) ||
@@ -115,46 +85,22 @@ export class HomePage implements OnInit {
 
   async scanToSearch() {
     const status = await BarcodeScanner.checkPermissions();
-    if (status.camera !== 'granted') {
-      await BarcodeScanner.requestPermissions();
-    }
-
+    if (status.camera !== 'granted') await BarcodeScanner.requestPermissions();
     try {
       const { barcodes } = await BarcodeScanner.scan({
-        formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf]
+        formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf, BarcodeFormat.Code128, BarcodeFormat.Code39]
       });
-
       if (barcodes.length > 0) {
         this.searchQuery = barcodes[0].displayValue;
-
-        this.utilsSvc.presentToast({
-          message: `Filtrado por código: ${this.searchQuery}`,
-          duration: 1500,
-          color: 'success',
-          position: 'top'
-        });
       }
     } catch (error) {
-      console.error('Error al escanear para búsqueda:', error);
+      console.error(error);
     }
   }
 
-  // 2. CONTROL DE REFRESCO MANUAL (PULL-TO-REFRESH)
   doRefresh(event: any) {
-    const path = 'products';
-
-    this.firebaseSvc.getCollection(path).then(res => {
-      this.products = res.docs.map(doc => {
-        return {
-          id: doc.id,
-          ...doc.data()
-        } as Product;
-      });
-      event.target.complete();
-    }).catch(error => {
-      console.error(error);
-      event.target.complete();
-    });
+    // Al ser tiempo real nativo, los cambios caen solos. El pull-to-refresh es estético:
+    setTimeout(() => { event.target.complete(); }, 500);
   }
 
   signOut() {
@@ -166,30 +112,19 @@ export class HomePage implements OnInit {
   }
 
   async addUpdateProduct(product?: Product) {
-    const res = await this.utilsSvc.presentModal({
+    await this.utilsSvc.presentModal({
       component: AddUpdateProductComponent,
       cssClass: 'add-update-modal',
-      componentProps: {
-        product,
-        products: this.products
-      }
+      componentProps: { product, products: this.products }
     });
-
-    if (res && res.success) {
-      this.getProducts();
-    }
   }
 
   async openManageStock() {
     await this.utilsSvc.presentModal({
       component: ManageStockComponent,
       cssClass: 'add-update-modal',
-      componentProps: {
-        products: this.products
-      }
+      componentProps: { products: this.products }
     });
-
-    this.getProducts();
   }
 
   confirmDeleteProduct(product: Product) {
@@ -200,39 +135,18 @@ export class HomePage implements OnInit {
       position: 'middle',
       buttons: [
         { text: 'Cancelar', role: 'cancel' },
-        {
-          text: 'Eliminar',
-          handler: () => { this.deleteProduct(product); }
-        }
+        { text: 'Eliminar', handler: () => { this.deleteProduct(product); } }
       ]
     });
   }
 
-  // 3. ELIMINACIÓN DE UN SKU EN LA RAÍZ GLOBAL
   async deleteProduct(product: Product) {
     const path = `products/${product.id}`;
-
     const loading = await this.utilsSvc.loading();
     await loading.present();
 
-    this.firebaseSvc.deleteDocument(path).then(async () => {
-      this.products = this.products.filter(p => p.id !== product.id);
-      this.utilsSvc.presentToast({
-        message: 'Producto eliminado exitosamente',
-        duration: 1500,
-        color: 'success',
-        position: 'middle',
-        icon: 'checkmark-circle-outline'
-      });
-    }).catch(error => {
-      console.error(error);
-      this.utilsSvc.presentToast({
-        message: error.message,
-        duration: 2500,
-        color: 'danger',
-        position: 'middle',
-        icon: 'alert-circle-outline'
-      });
+    this.firebaseSvc.deleteDocument(path).catch(error => {
+      this.utilsSvc.presentToast({ message: error.message, duration: 2500, color: 'danger', position: 'middle' });
     }).finally(() => {
       loading.dismiss();
     });

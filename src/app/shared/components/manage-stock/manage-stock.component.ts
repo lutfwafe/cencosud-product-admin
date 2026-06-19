@@ -34,7 +34,7 @@ export class ManageStockComponent implements OnInit {
     const status = await BarcodeScanner.checkPermissions();
     if (status.camera !== 'granted') await BarcodeScanner.requestPermissions();
     try {
-      const { barcodes } = await BarcodeScanner.scan({ formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf] });
+      const { barcodes } = await BarcodeScanner.scan({ formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf, BarcodeFormat.Code128, BarcodeFormat.Code39] });
       if (barcodes.length > 0) {
         const code = barcodes[0].displayValue;
         const found = this.products.find(p => String(p.ean).trim() === String(code).trim() || (p.dun14 && String(p.dun14).trim() === String(code).trim()));
@@ -77,6 +77,7 @@ export class ManageStockComponent implements OnInit {
         productName: this.selectedProduct!.name,
         sap: this.selectedProduct!.sap,
         ean: this.selectedProduct!.ean || '-',
+        dun14: this.selectedProduct!.dun14 || '-',
         amount: amount,
         newStock: newStock,
         userName: user?.name || user?.email || 'Operario'

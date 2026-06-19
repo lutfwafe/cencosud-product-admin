@@ -76,7 +76,7 @@ export class HistoryPage implements OnInit {
     if (!this.searchQuery.trim()) return this.movements;
     const query = this.searchQuery.toLowerCase().trim();
     return this.movements.filter((m: any) =>
-      m.productName?.toLowerCase().includes(query) || m.sap?.toLowerCase().includes(query) || m.ean?.toLowerCase().includes(query) || m.userName?.toLowerCase().includes(query)
+      m.productName?.toLowerCase().includes(query) || m.sap?.toLowerCase().includes(query) || m.ean?.toLowerCase().includes(query) || String(m.dun14 || '').toLowerCase().includes(query) || m.userName?.toLowerCase().includes(query)
     );
   }
 
@@ -84,7 +84,7 @@ export class HistoryPage implements OnInit {
     const status = await BarcodeScanner.checkPermissions();
     if (status.camera !== 'granted') await BarcodeScanner.requestPermissions();
     try {
-      const { barcodes } = await BarcodeScanner.scan({ formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf] });
+      const { barcodes } = await BarcodeScanner.scan({ formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.Itf, BarcodeFormat.Code128, BarcodeFormat.Code39] });
       if (barcodes.length > 0) {
         this.searchQuery = barcodes[0].displayValue;
         this.generateChart();
