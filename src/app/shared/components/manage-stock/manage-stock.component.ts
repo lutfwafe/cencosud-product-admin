@@ -9,7 +9,7 @@ import { HeaderComponent } from '../header/header.component';
 
 import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
 import { addIcons } from 'ionicons';
-import { scanOutline, copyOutline } from 'ionicons/icons';
+import { scanOutline, copyOutline, cubeOutline, informationCircleOutline } from 'ionicons/icons';
 
 @Component({
   selector: 'app-manage-stock',
@@ -23,11 +23,12 @@ export class ManageStockComponent implements OnInit {
   @Input() products: Product[] = [];
   selectedProduct: Product | null = null;
   transactionAmount: number = 1;
+  movementUnit: 'boxes' | 'units' = 'boxes';
 
   firebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils);
 
-  constructor() { addIcons({ scanOutline, copyOutline }); }
+  constructor() { addIcons({ scanOutline, copyOutline, cubeOutline, informationCircleOutline }); }
   ngOnInit() { }
 
   async scanProduct() {
@@ -52,17 +53,24 @@ export class ManageStockComponent implements OnInit {
     if (!this.selectedProduct || this.transactionAmount <= 0) return;
 
     const currentStock = Number(this.selectedProduct.stock || 0);
-    const amount = Number(this.transactionAmount);
+    const factorCaja = Number(this.selectedProduct.unitsPerBox || 1);
+    const inputAmount = Number(this.transactionAmount);
+
+    //Multiplica si esta en la pestaña cajas, de lo contrario usa el valor neto
+    const computedUnits = this.movementUnit === 'boxes' ? (inputAmount * factorCaja) : inputAmount;
     let newStock = currentStock;
 
-    if (type === 'inbound') newStock = currentStock + amount;
-    else {
-      if (currentStock < amount) {
-        this.utilsSvc.presentToast({ message: `❌ Stock insuficiente. Quedan ${currentStock} unds.`, duration: 3000, color: 'danger', position: 'middle' });
+    if (type === 'inbound') {
+      newStock = currentStock + computedUnits;
+    } else {
+      if (currentStock < computedUnits) {
+        this.utilsSvc.presentToast({ message: `Stock insuficiente. requieres ${computedUnits} unds y hay ${currentStock} en rack.`, duration: 4000, color: 'danger', position: 'middle' });
         return;
       }
-      newStock = currentStock - amount;
+      newStock = currentStock - computedUnits;
     }
+
+
 
     const loading = await this.utilsSvc.loading();
     await loading.present();
@@ -78,7 +86,8 @@ export class ManageStockComponent implements OnInit {
         sap: this.selectedProduct!.sap,
         ean: this.selectedProduct!.ean || '-',
         dun14: this.selectedProduct!.dun14 || '-',
-        amount: amount,
+        amount: computedUnits,
+        operatorMode: this.movementUnit,
         newStock: newStock,
         userName: user?.name || user?.email || 'Operario'
       };
@@ -118,7 +127,7 @@ export class ManageStockComponent implements OnInit {
       }
 
       if (this.selectedProduct) this.selectedProduct.stock = newStock;
-      this.utilsSvc.presentToast({ message: type === 'inbound' ? `🟢 Recepción exitosa (+${amount} unds)` : `🔴 Despacho exitoso (-${amount} unds)`, duration: 2000, color: 'success', position: 'middle' });
+      this.utilsSvc.presentToast({ message: type === 'inbound' ? `🟢 Recepción exitosa (+${computedUnits} unds)` : `🔴 Despacho exitoso (-${computedUnits} unds)`, duration: 2000, color: 'success', position: 'middle' });
       this.transactionAmount = 1;
     }).catch(error => {
       this.utilsSvc.presentToast({ message: error.message, duration: 2500, color: 'danger', position: 'middle' });

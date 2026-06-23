@@ -102,9 +102,13 @@
 
                   <div class="d-flex justify-content-between"
                     style="margin-top: 8px; padding-top: 6px; border-top: 1px dashed #e2e8f0; font-size: 0.8rem;">
-                    <div>Stock: <strong style="color: #059669; font-size: 0.9rem;">{{ product.stock }} unds</strong>
-                    </div>
-                    <div>Ventas/Aud: <strong>{{ product.soldUnits }}</strong></div>
+                    <div> Stock Total: <strong style="color: #059669; font-size: 0.9rem;">{{ product.stock }}
+                        unds</strong></div>
+                    <div> Empaque: <strong>{{ product.unitsPerBox || 1 }} U/Caja</strong></div>
+                  </div>
+                  <div style="margin-top: 4px; font-size: 0.78rem; color: #64748b;">
+                    📦 Cajas Disp: <strong>{{ (product.stock / (product.unitsPerBox || 1)) | number:'1.0-1' }}
+                      cjs</strong>
                   </div>
                 </div>
 
@@ -125,6 +129,7 @@
             </ion-card>
 
           </ion-col>
+
         </ion-row>
       </ion-grid>
 

@@ -6,5 +6,5 @@ export interface Product {
     dun14?: string;     // Código de barra de la caja / bulto (Opcional)
     location: string;   // Ubicación física (Ej: RACK-A01, MOD-05)
     stock: number;
-    soldUnits: number;
+    unitsPerBox: number;
 }

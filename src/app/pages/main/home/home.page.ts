@@ -44,10 +44,16 @@ export class HomePage implements OnInit, OnDestroy {
   }
 
   ngOnInit() {
-    // A. Encendemos el interceptor de datos en segundo plano
+    // Mantener vacío o para configuraciones globales que no consuman base de datos.
+  }
+
+  // 📥 SE ACTIVA AL ENTRAR A LA PANTALLA
+  ionViewWillEnter() {
+    // 1. Encendemos el interceptor de datos 
+    // (Si ya estaba abierto en segundo plano, el seguro "if return" del servicio evita reconectarlo: 0 LECTURAS)
     this.firebaseSvc.initProductsListener();
 
-    // B. Nos acoplamos al flujo reactivo global
+    // 2. Nos acoplamos al flujo reactivo global
     this.loadingProducts = true;
     this.productsSub = this.firebaseSvc.products$.subscribe({
       next: (updatedInventory) => {
@@ -61,6 +67,18 @@ export class HomePage implements OnInit, OnDestroy {
     });
   }
 
+  // 📤 SE ACTIVA AL SALIR DE LA PANTALLA
+  ionViewWillLeave() {
+    // Desenganchamos la interfaz de Angular para liberar memoria RAM
+    if (this.productsSub) {
+      this.productsSub.unsubscribe();
+    }
+
+    // 🟢 CORREGIDO PARA BLINDAR EL CONSUMO:
+    // ELIMINAMOS la línea que desconectaba el listener nativo de Firebase.
+    // Al dejarlo vivo, la app no pierde el token de red y no re-descarga todo al volver.
+  }
+
   ngOnDestroy() {
     if (this.productsSub) this.productsSub.unsubscribe();
   }
@@ -69,7 +87,6 @@ export class HomePage implements OnInit, OnDestroy {
     return this.utilsSvc.getFromLocalStorage('user');
   }
 
-  // 🟢 CORREGIDO: Se estructuró correctamente el filtro sin duplicaciones
   get filteredProducts(): Product[] {
     if (!this.searchQuery.trim()) return this.products;
     const query = this.searchQuery.toLowerCase().trim();
@@ -98,9 +115,12 @@ export class HomePage implements OnInit, OnDestroy {
     }
   }
 
+  // 🟢 REFRESH SEGURO: Al ser tiempo real permanente, los datos caen solos de inmediato.
+  // Dejamos el tirón como algo estético para que el usuario no sature la red forzando re-descargas.
   doRefresh(event: any) {
-    // Al ser tiempo real nativo, los cambios caen solos. El pull-to-refresh es estético:
-    setTimeout(() => { event.target.complete(); }, 500);
+    setTimeout(() => {
+      event.target.complete();
+    }, 500);
   }
 
   signOut() {

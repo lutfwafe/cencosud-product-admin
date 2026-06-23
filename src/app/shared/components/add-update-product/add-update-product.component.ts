@@ -12,7 +12,8 @@ import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning
 import { addIcons } from 'ionicons';
 import {
   scanOutline, cubeOutline, documentTextOutline, barcodeOutline,
-  gitCommitOutline, locationOutline, copyOutline, barChartOutline, checkmarkCircleOutline
+  gitCommitOutline, locationOutline, copyOutline, barChartOutline, checkmarkCircleOutline,
+  appsOutline
 } from 'ionicons/icons';
 
 @Component({
@@ -35,7 +36,7 @@ export class AddUpdateProductComponent implements OnInit {
     dun14: new FormControl(''),
     location: new FormControl('', [Validators.required]),
     stock: new FormControl<number | null>(null, [Validators.required, Validators.min(0)]),
-    soldUnits: new FormControl<number | null>(null, [Validators.required, Validators.min(0)])
+    unitsPerBox: new FormControl<number | null>(null, [Validators.required, Validators.min(0)])
   })
 
   FirebaseSvc = inject(FirebaseService);
@@ -45,7 +46,7 @@ export class AddUpdateProductComponent implements OnInit {
   constructor() {
     addIcons({
       scanOutline, cubeOutline, documentTextOutline, barcodeOutline,
-      gitCommitOutline, locationOutline, copyOutline, barChartOutline, checkmarkCircleOutline
+      gitCommitOutline, locationOutline, copyOutline, appsOutline, checkmarkCircleOutline
     });
   }
 

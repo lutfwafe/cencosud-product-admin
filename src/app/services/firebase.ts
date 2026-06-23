@@ -19,7 +19,8 @@ import {
   deleteDoc,
   getDocs,
   onSnapshot,
-  initializeFirestore // <-- Requerido para reconfigurar el comportamiento de red
+  initializeFirestore,
+  persistentLocalCache // 🟢 Dejamos solo la caché persistente local nativa
 } from 'firebase/firestore';
 import { Utils } from './utils';
 import { Product } from '../models/product.model';
@@ -30,10 +31,11 @@ const app = getApps().length === 0 ? initializeApp(environment.firebaseConfig) :
 let db: any;
 
 try {
-  // 🟢 FORZADO ESTRICTO: Obligamos a la base de datos a comunicarse por peticiones HTTPS estándar
   db = initializeFirestore(app, {
-    experimentalForceLongPolling: true,
-    experimentalAutoDetectLongPolling: false // Desactiva la reconexión automática a WebSockets
+    // 🟢 CONFIGURACIÓN EXCLUSIVA PARA APK: 
+    // Eliminamos 'persistentMultipleTabManager' porque en el celular no hay múltiples pestañas.
+    // Esto evita que Firestore invalide los tokens de caché local al cambiar de pantalla.
+    localCache: persistentLocalCache({})
   });
 } catch (e) {
   // Si la instancia ya fue creada en la carga inicial, recuperamos la configuración existente
@@ -49,22 +51,15 @@ export class FirebaseService {
 
   utilsSvc = inject(Utils);
 
-  //Estado global Reutilizable
-  private productsSubject = new BehaviorSubject<Product[]>([])
+  // Estado global Reutilizable
+  private productsSubject = new BehaviorSubject<Product[]>([]);
   products$ = this.productsSubject.asObservable();
   private productsListenerUnsubscribe: any = null;
 
-  //Inicializador unico del canal (delta Sync + LocalStorage)
+  // Inicializador único del canal (delta Sync + LocalStorage)
   initProductsListener() {
-    if (this.productsListenerUnsubscribe) return; // Evita la suscripción multiple
+    if (this.productsListenerUnsubscribe) return;
 
-    //paso A: si hay cache en el telefono, la mostramos en 0ms
-    const localData = localStorage.getItem('local_inventory');
-    if (localData) {
-      try { this.productsSubject.next(JSON.parse(localData)); } catch (e) { console.error(e); }
-    }
-
-    // paso b: Enlazamos con el onSnapshot dinamico(firestore solo enviara las modificaciones)
     this.productsListenerUnsubscribe = this.getCollectionRealTime('products',
       (snapshot) => {
         const productsList = snapshot.docs.map((doc: any) => ({
@@ -72,34 +67,29 @@ export class FirebaseService {
           ...doc.data()
         } as Product));
 
-        //Respaldamo en almacenamiento interno y notificamos a la app
-        localStorage.setItem('local_inventory', JSON.stringify(productsList));
         this.productsSubject.next(productsList);
       },
       (error) => {
         console.error("error en el canal de racks", error);
       }
     );
-
-
   }
 
-  //Obtener el valor instantaneo que ya esta en memoria sin consultar a la red
+  // Obtener el valor instantáneo que ya está en memoria sin consultar a la red
   getProductsCurrentValue(): Product[] {
     return this.productsSubject.getValue();
   }
 
-  //Limpieza de seguridad al cerrar sesion
+  // Limpieza de seguridad al cerrar sesión
   disconnectProductsListener() {
     if (this.productsListenerUnsubscribe) {
       this.productsListenerUnsubscribe();
       this.productsListenerUnsubscribe = null;
     }
-    localStorage.removeItem('local_inventory');
     this.productsSubject.next([]);
   }
 
-  //===== Autenticación =====
+  // ===== Autenticación =====
   getAuth() { return auth; }
   signIn(user: User) { return signInWithEmailAndPassword(auth, user.email, user.password); }
   signUp(user: User) { return createUserWithEmailAndPassword(auth, user.email, user.password); }

@@ -32,14 +32,32 @@
 
     <div *ngIf="selectedProduct" class="ion-margin-top">
 
-      <ion-item lines="none" class="custom-input" style="margin-bottom: 10px;">
-        <ion-icon color="primary" slot="start" name="copy-outline"></ion-icon>
-        <ion-input type="number" [(ngModel)]="transactionAmount" placeholder="Cantidad de unidades"
-          label="Cantidad a transaccionar" label-placement="floating" min="1">
+      <ion-segment [(ngModel)]="movementUnit" mode="ios" style="margin-bottom: 15px; background: #f1f5f9;">
+        <ion-segment-button value="boxes">
+          <ion-label style="font-weight: bold;">📦 Por Cajas</ion-label>
+        </ion-segment-button>
+        <ion-segment-button value="units">
+          <ion-label style="font-weight: bold;">🔢 Por Unidades</ion-label>
+        </ion-segment-button>
+      </ion-segment>
+
+      <ion-item lines="none" class="custom-input" style="margin-bottom: 5px;">
+        <ion-icon color="primary" slot="start"
+          [name]="movementUnit === 'boxes' ? 'cube-outline' : 'copy-outline'"></ion-icon>
+        <ion-input type="number" [(ngModel)]="transactionAmount"
+          [label]="movementUnit === 'boxes' ? 'Cantidad de Cajas' : 'Cantidad de Unidades'"
+          [placeholder]="movementUnit === 'boxes' ? 'Ej: 2' : 'Ej: 24'" label-placement="floating" min="1">
         </ion-input>
       </ion-item>
 
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 20px;">
+      <div *ngIf="movementUnit === 'boxes' && transactionAmount > 0"
+        style="text-align: left; background: #eff6ff; color: #1e40af; padding: 12px; border-radius: 12px; margin-bottom: 15px; font-size: 0.85rem; display: flex; align-items: center; gap: 8px;">
+        <ion-icon name="information-circle-outline" style="font-size: 1.2rem; color: #3b82f6;"></ion-icon>
+        <span>Equivale a un total neto de: <strong>{{ transactionAmount * (selectedProduct.unitsPerBox || 1) }}</strong>
+          unidades sueltas.</span>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 15px;">
 
         <ion-button (click)="updateStock('inbound')" [disabled]="transactionAmount <= 0" color="success" mode="ios"
           expand="block" style="height: 55px; font-weight: bold;">
