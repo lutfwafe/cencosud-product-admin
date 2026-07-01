@@ -79,13 +79,17 @@ export class SignUpPage implements OnInit {
       let path = `users/${uid}`;
       delete this.form.value.password;
 
+      // 👇 TOMAMOS LOS DATOS DEL FORMULARIO Y LE INYECTAMOS EL ROL
+      let userData = {
+        ...this.form.value,
+        role: 'operator'
+      };
 
-      this.FirebaseSvc.setDocument(path, this.form.value).then(async res => {
+      this.FirebaseSvc.setDocument(path, userData).then(async res => {
 
-        this.utilsSvc.saveInLocalStorage('user', this.form.value);
+        this.utilsSvc.saveInLocalStorage('user', userData); // Guardamos el usuario con su rol
         this.utilsSvc.routerLink('/main/home');
         this.form.reset();
-
 
       }).catch(error => {
         console.log(error);

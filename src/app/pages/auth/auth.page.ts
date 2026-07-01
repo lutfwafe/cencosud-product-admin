@@ -70,30 +70,38 @@ export class AuthPage implements OnInit {
     let path = `users/${uid}`;
 
     this.FirebaseSvc.getDocument(path).then(async (user: any) => {
-
       if (user) {
-        // Si el perfil ya existe en Firestore, entra directo
+        //Guardamos los datos en el equipo
         this.utilsSvc.saveInLocalStorage('user', user);
-        this.utilsSvc.routerLink('/main/home');
+
+        //BIFURCACION ESTRICTA POR ROL
+        if (user.role === 'admin') {
+          //el admin va directo a su backoffice web
+          this.utilsSvc.routerLink('/main/admin-dashboard');
+        } else {
+          // El operario va directo al panel de escaneo/inventario
+          this.utilsSvc.routerLink('main/home');
+        }
         this.form.reset();
       } else {
-        // 👇 SI EL USUARIO ES NUEVO: Le creamos su perfil en Firestore automáticamente
+        //Si es nuevo(Registro por defecto)
         const email = this.form.value.email;
         const defaultName = email ? email.split('@')[0] : 'Usuario';
 
         const newProfile = {
           uid: uid,
           email: email,
-          name: this.FirebaseSvc.getAuth().currentUser?.displayName || defaultName
+          name: this.FirebaseSvc.getAuth().currentUser?.displayName || defaultName,
+          role: 'operator' //por seguridad, un usuario nuevo siempre es operario
         };
 
-        // Guardamos en la base de datos y en el teléfono, y lo dejamos pasar
         await this.FirebaseSvc.setDocument(path, newProfile);
         this.utilsSvc.saveInLocalStorage('user', newProfile);
+
+        //Un usuario nuevo(operario) va al home tradicional
         this.utilsSvc.routerLink('/main/home');
         this.form.reset();
       }
-
     }).catch(error => {
       console.log(error);
       this.utilsSvc.presentToast({
@@ -105,6 +113,6 @@ export class AuthPage implements OnInit {
       });
     }).finally(() => {
       loading.dismiss();
-    });
+    })
   }
 }

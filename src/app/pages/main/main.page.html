@@ -37,6 +37,18 @@
       </ion-menu-toggle>
       <div style="border-top: 1px solid #e2e8f0; margin: 15px 20px;"></div>
 
+
+      <!-- Esta opción solo la verá el Admin en su menú lateral -->
+      <ion-menu-toggle auto-hide="false" *ngIf="user()?.role === 'admin'">
+        <ion-item routerLink="/main/admin-dashboard" routerDirection="root" detail="false"
+          style="--border-radius: 12px; margin: 4px 10px; background: #eff6ff;">
+          <ion-icon color="tertiary" slot="start" name="pie-chart-outline"></ion-icon>
+          <ion-label style="font-weight: bold; color: #1e40af;">Backoffice Web</ion-label>
+        </ion-item>
+      </ion-menu-toggle>
+
+      <div style="border-top: 1px solid #e2e8f0; margin: 15px 20px;"></div>
+
       <ion-menu-toggle auto-hide="false">
         <ion-item (click)="signOut()" button detail="false" style="--border-radius: 12px; margin: 4px 10px;">
           <ion-icon color="danger" slot="start" name="log-out-outline"></ion-icon>

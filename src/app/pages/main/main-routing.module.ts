@@ -1,6 +1,7 @@
 import { NgModule } from '@angular/core';
 import { Routes, RouterModule } from '@angular/router';
 import { MainPage } from './main.page';
+import { AdminGuard } from 'src/app/guards/admin-guard';
 
 const routes: Routes = [
   {
@@ -27,7 +28,13 @@ const routes: Routes = [
         loadChildren: () => import('./history/history.module').then(m => m.HistoryPageModule)
       }
     ]
+  },
+  {
+    path: 'admin-dashboard',
+    loadChildren: () => import('./admin-dashboard/admin-dashboard.module').then(m => m.AdminDashboardPageModule),
+    canActivate: [AdminGuard]
   }
+
 ];
 
 @NgModule({

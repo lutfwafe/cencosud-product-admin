@@ -1,0 +1,162 @@
+<ion-content class="dashboard-bg">
+  <div class="dashboard-wrapper">
+
+    <div class="dash-header">
+      <div>
+        <h1 class="title">Panel Administrativo</h1>
+        <p class="subtitle">Resumen Operativo Darkstore</p>
+      </div>
+      <div class="search-profile">
+        <div class="search-bar">
+          <ion-icon name="search-outline"></ion-icon>
+          <input type="text" placeholder="Buscar SKU o SAP...">
+        </div>
+        <div class="profile-avatar">
+          <span>A</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="dash-grid">
+
+      <div class="main-column">
+
+        <div class="top-cards">
+          <div class="glass-card chart-card">
+            <div class="card-header">
+              <h3>Flujo Operativo</h3>
+              <select class="custom-select">
+                <option>Últimos 7 días</option>
+                <option>Últimos 30 días</option>
+                <option>Últimos 90 días</option>
+                <option>Año actual</option>
+              </select>
+            </div>
+            <div class="chart-container">
+              <canvas id="adminChart"></canvas>
+            </div>
+          </div>
+
+          <div class="kpi-column">
+            <div class="glass-card kpi-card purple-gradient">
+              <ion-icon name="cube"></ion-icon>
+              <h4>Stock Total</h4>
+              <h2>{{ totalStock }} Unds</h2>
+            </div>
+            <div class="glass-card kpi-card pink-gradient">
+              <ion-icon name="warning"></ion-icon>
+              <h4>Riesgo Quiebre (&lt;= 10)</h4>
+              <h2>{{ lowStockItems }} SKU</h2>
+            </div>
+          </div>
+        </div>
+
+        <div class="bottom-cards">
+          <div class="glass-card progress-card">
+            <div class="icon-box"><ion-icon name="person"></ion-icon></div>
+            <h4>Operario Destacado</h4>
+            <p>{{ topOperator | titlecase }}</p>
+            <div class="progress-bar">
+              <div class="fill" style="width: 85%;"></div>
+            </div>
+          </div>
+          <div class="glass-card progress-card">
+            <div class="icon-box"><ion-icon name="trending-up"></ion-icon></div>
+            <h4>Alta Rotación</h4>
+            <p style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 10px;">
+              {{ topProduct }}
+            </p>
+            <div class="progress-bar">
+              <div class="fill" style="width: 70%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-card table-card" style="margin-top: 25px;">
+          <div class="card-header"
+            style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div>
+              <h3 style="margin: 0; font-size: 1.2rem; font-weight: 700; color: #2d3748;">Control de Inventario
+                Disponible</h3>
+              <p style="margin: 3px 0 0; font-size: 0.85rem; color: #718096;">Sincronizado en tiempo real con racks</p>
+            </div>
+            <ion-button (click)="exportCSV()" color="success" size="small" mode="ios"
+              [disabled]="products.length === 0">
+              <ion-icon name="download-outline" slot="start"></ion-icon>
+              Descargar Reporte (CSV / Excel)
+            </ion-button>
+          </div>
+
+          <div class="table-responsive">
+            <table class="inventory-table">
+              <thead>
+                <tr>
+                  <th>Artículo SAP</th>
+                  <th>Descripción / Producto</th>
+                  <th>Ubicación</th>
+                  <th style="text-align: center;">Stock (Unidades)</th>
+                  <th style="text-align: center;">Empaque</th>
+                  <th style="text-align: center;">Equiv. Cajas</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let p of products">
+                  <td><strong style="color: #4a5568;">{{ p.sap }}</strong></td>
+                  <td>
+                    <div class="prod-name">{{ p.name }}</div>
+                    <div class="prod-ean">EAN: {{ p.ean }} <span *ngIf="p.dun14">| DUN14: {{ p.dun14 }}</span></div>
+                  </td>
+                  <td><span class="badge-loc">{{ p.location }}</span></td>
+                  <td style="text-align: center;" class="font-bold"
+                    [ngClass]="p.stock <= 10 ? 'text-danger' : 'text-success'">
+                    {{ p.stock }} unds
+                  </td>
+                  <td style="text-align: center; color: #64748b; font-size: 0.85rem;">
+                    {{ p.unitsPerBox || 1 }} U/Caja
+                  </td>
+                  <td style="text-align: center;" class="font-bold" style="color: #4a5568;">
+                    {{ (p.stock / (p.unitsPerBox || 1)) | number:'1.0-1' }} cjs
+                  </td>
+                </tr>
+                <tr *ngIf="products.length === 0">
+                  <td colspan="6" style="text-align: center; color: #718096; padding: 30px;">
+                    Cargando listado de racks o sin productos registrados...
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="side-column">
+        <div class="glass-card feed-card">
+          <div class="card-header">
+            <h3>Movimientos en Vivo</h3>
+            <span class="view-all" routerLink="/main/history">Ver Historial</span>
+          </div>
+
+          <div class="feed-list">
+            <div class="feed-item" *ngFor="let m of recentMovements">
+              <div class="avatar" [ngClass]="m.type === 'inbound' ? 'icon-inbound' : 'icon-outbound'">
+                <ion-icon [name]="m.type === 'inbound' ? 'arrow-down' : 'arrow-up'"></ion-icon>
+              </div>
+              <div class="feed-info">
+                <h4>{{ m.type === 'inbound' ? '+' : '-' }}{{ m.amount }} {{ m.operatorMode === 'boxes' ? 'Cajas' :
+                  'Unds' }}</h4>
+                <p>SAP: {{ m.sap }} | {{ m.date | date:'dd/MM HH:mm' }}</p>
+              </div>
+            </div>
+
+            <div *ngIf="recentMovements.length === 0" style="text-align: center; color: #718096; margin-top: 20px;">
+              <p>No hay movimientos recientes.</p>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</ion-content>
