@@ -110,9 +110,9 @@ export class AddUpdateProductComponent implements OnInit {
     }
   }
 
+
   async submit() {
     if (this.form.valid) {
-
       const eanValue = this.form.value.ean;
       const sapValue = this.form.value.sap;
 
@@ -123,7 +123,7 @@ export class AddUpdateProductComponent implements OnInit {
 
       if (isDuplicate) {
         this.utilsSvc.presentToast({
-          message: `⚠️ Error: Este SKU ya tiene asignada la ubicación "${isDuplicate.location}"`,
+          message: `Error: Este SKU ya tiene asignada la ubicacion "${isDuplicate.location}"`,
           duration: 3500,
           color: 'danger',
           position: 'middle'
@@ -134,29 +134,49 @@ export class AddUpdateProductComponent implements OnInit {
       const loading = await this.utilsSvc.loading();
       await loading.present();
 
-      // 🟢 CAMBIADO: Destino raíz unificado
       const path = 'products';
-      const data = { ...this.form.value };
+      const rawData = this.form.getRawValue();
+      const data: any = { ...rawData };
       delete data.id;
 
-      if (this.product) {
-        this.FirebaseSvc.updateDocument(`${path}/${this.product.id}`, data).then(() => {
-          this.utilsSvc.dismissModal({ success: true });
-          this.utilsSvc.presentToast({ message: 'Producto actualizado con éxito', duration: 1500, color: 'success', position: 'middle' });
-        }).catch(error => {
-          console.error(error);
-          this.utilsSvc.presentToast({ message: error.message, duration: 2500, color: 'danger', position: 'middle' });
-        }).finally(() => loading.dismiss());
+      const savePromise = this.product
+        ? this.FirebaseSvc.updateDocument(`${path}/${this.product.id}`, data)
+        : this.FirebaseSvc.addDocument(path, data);
 
-      } else {
-        this.FirebaseSvc.addDocument(path, data).then(() => {
-          this.utilsSvc.dismissModal({ success: true });
-          this.utilsSvc.presentToast({ message: 'Producto agregado con éxito', duration: 1500, color: 'success', position: 'middle' });
-        }).catch(error => {
-          console.error(error);
-          this.utilsSvc.presentToast({ message: error.message, duration: 2500, color: 'danger', position: 'middle' });
-        }).finally(() => loading.dismiss());
-      }
+      savePromise.then(async () => {
+
+        try {
+          const { CapacitorHttp } = await import('@capacitor/core');
+          const GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbyWD_z8xRMH2VLctObdsL7SMYHDmSnyNC1jzCnPwmXoyTCXMqbU-DuPZvxxAzPPSDeh/exec';
+
+          CapacitorHttp.post({
+            url: GOOGLE_URL,
+            headers: { 'Content-type': 'application/json' },
+            data: {
+              action: 'sync_product',
+              sap: rawData.sap,
+              name: rawData.name,
+              ean: rawData.ean,
+              dun14: rawData.dun14 || '-',
+              location: rawData.location,
+              stock: rawData.stock || 0,
+            }
+          }).catch(err => console.error('Fallo asincrono secundario en red Excel:', err));
+        } catch (httpErr) {
+          console.error('Error al importar CapacitorHttp localmente:', httpErr);
+        }
+
+        this.utilsSvc.dismissModal({ success: true });
+        this.utilsSvc.presentToast({
+          message: this.product ? 'Producto actualizado con exito' : 'Producto agregado con exito',
+          duration: 1500,
+          color: 'success',
+          position: 'middle'
+        });
+      }).catch(error => {
+        console.error(error);
+        this.utilsSvc.presentToast({ message: error.message, duration: 2500, color: 'danger', position: 'middle' });
+      }).finally(() => loading.dismiss());
     }
   }
 }

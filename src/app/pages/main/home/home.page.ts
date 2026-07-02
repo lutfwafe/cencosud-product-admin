@@ -31,6 +31,7 @@ export class HomePage implements OnInit, OnDestroy {
   utilsSvc = inject(Utils);
 
   products: Product[] = [];
+  filteredProducts: Product[] = [];
   loadingProducts: boolean = true;
   searchQuery: string = '';
 
@@ -49,15 +50,12 @@ export class HomePage implements OnInit, OnDestroy {
 
   // 📥 SE ACTIVA AL ENTRAR A LA PANTALLA
   ionViewWillEnter() {
-    // 1. Encendemos el interceptor de datos 
-    // (Si ya estaba abierto en segundo plano, el seguro "if return" del servicio evita reconectarlo: 0 LECTURAS)
     this.firebaseSvc.initProductsListener();
-
-    // 2. Nos acoplamos al flujo reactivo global
     this.loadingProducts = true;
     this.productsSub = this.firebaseSvc.products$.subscribe({
       next: (updatedInventory) => {
         this.products = updatedInventory;
+        this.applyFilter();
         this.loadingProducts = false;
       },
       error: (err) => {
@@ -86,11 +84,14 @@ export class HomePage implements OnInit, OnDestroy {
   user(): User {
     return this.utilsSvc.getFromLocalStorage('user');
   }
+  applyFilter() {
+    if (!this.searchQuery || !this.searchQuery.trim()) {
+      this.filteredProducts = [...this.products];
+      return;
+    }
 
-  get filteredProducts(): Product[] {
-    if (!this.searchQuery.trim()) return this.products;
     const query = this.searchQuery.toLowerCase().trim();
-    return this.products.filter(product => {
+    this.filteredProducts = this.products.filter(product => {
       return (
         product.name.toLowerCase().includes(query) ||
         product.sap.toLowerCase().includes(query) ||
@@ -99,6 +100,11 @@ export class HomePage implements OnInit, OnDestroy {
       );
     });
   }
+
+  onSearch() {
+    this.applyFilter();
+  }
+
 
   async scanToSearch() {
     const status = await BarcodeScanner.checkPermissions();
@@ -109,14 +115,13 @@ export class HomePage implements OnInit, OnDestroy {
       });
       if (barcodes.length > 0) {
         this.searchQuery = barcodes[0].displayValue;
+        this.applyFilter();
       }
     } catch (error) {
       console.error(error);
     }
   }
 
-  // 🟢 REFRESH SEGURO: Al ser tiempo real permanente, los datos caen solos de inmediato.
-  // Dejamos el tirón como algo estético para que el usuario no sature la red forzando re-descargas.
   doRefresh(event: any) {
     setTimeout(() => {
       event.target.complete();

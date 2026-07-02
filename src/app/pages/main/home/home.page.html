@@ -38,7 +38,8 @@
 
     <div *ngIf="!loadingProducts && products.length > 0"
       style="display: flex; align-items: center; gap: 8px; margin-bottom: 15px;">
-      <ion-searchbar [(ngModel)]="searchQuery" placeholder="Buscar por Nombre o SAP..." animated="true" mode="ios"
+      <ion-searchbar [(ngModel)]="searchQuery" (ionInput)="onSearch()" (ionClear)="onSearch()"
+        placeholder="Buscar por Nombre o SAP..." debounce="200" animated="false" mode="ios"
         style="padding: 0; flex: 1;">
       </ion-searchbar>
       <ion-button (click)="scanToSearch()" fill="solid" color="primary" mode="ios"

@@ -89,7 +89,8 @@ export class ManageStockComponent implements OnInit {
         amount: computedUnits,
         operatorMode: this.movementUnit,
         newStock: newStock,
-        userName: user?.name || user?.email || 'Operario'
+        userName: user?.name || user?.email || 'Operario',
+        location: this.selectedProduct!.location || '-'
       };
 
       await this.firebaseSvc.addDocument('movements', movement);
