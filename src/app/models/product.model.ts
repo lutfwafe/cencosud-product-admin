@@ -7,4 +7,5 @@ export interface Product {
     location: string;   // Ubicación física (Ej: RACK-A01, MOD-05)
     stock: number;
     unitsPerBox: number;
+    category?: 'seco' | 'nonfood' | 'congelado' | 'refrigerado' | string;
 }
