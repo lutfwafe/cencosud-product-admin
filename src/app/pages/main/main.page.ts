@@ -7,8 +7,7 @@ import { FirebaseService } from 'src/app/services/firebase';
 import { Product } from 'src/app/models/product.model';
 import { ManageStockComponent } from 'src/app/shared/components/manage-stock/manage-stock.component';
 import { addIcons } from 'ionicons';
-// 👇 CAMBIO 1: Importamos analyticsOutline junto a los otros iconos
-import { homeOutline, cubeOutline, logOutOutline, analyticsOutline, pieChartOutline } from 'ionicons/icons';
+import { homeOutline, cubeOutline, logOutOutline, analyticsOutline, pieChartOutline, clipboardOutline } from 'ionicons/icons';
 
 @Component({
   selector: 'app-main',
@@ -24,7 +23,7 @@ export class MainPage implements OnInit {
 
   constructor() {
     // 👇 CAMBIO 2: Registramos analyticsOutline dentro de addIcons para que el HTML lo reconozca
-    addIcons({ homeOutline, cubeOutline, logOutOutline, analyticsOutline, pieChartOutline });
+    addIcons({ homeOutline, cubeOutline, logOutOutline, analyticsOutline, pieChartOutline, clipboardOutline });
   }
 
   user() {

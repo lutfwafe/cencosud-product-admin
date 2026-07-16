@@ -35,8 +35,17 @@
           <ion-label style="font-weight: 600; color: var(--ion-color-dark);">Historial de Movimientos</ion-label>
         </ion-item>
       </ion-menu-toggle>
-      <div style="border-top: 1px solid #e2e8f0; margin: 15px 20px;"></div>
 
+      <!-- 👇 NUEVA SECCIÓN AGREGADA: Redirecciona a la pantalla de inventario cíclico por slot -->
+      <ion-menu-toggle auto-hide="false">
+        <ion-item routerLink="/main/audit" routerDirection="root" detail="false"
+          style="--border-radius: 12px; margin: 4px 10px;">
+          <ion-icon color="secondary" slot="start" name="clipboard-outline"></ion-icon>
+          <ion-label style="font-weight: 600; color: var(--ion-color-dark);">Auditoría por Rack</ion-label>
+        </ion-item>
+      </ion-menu-toggle>
+
+      <div style="border-top: 1px solid #e2e8f0; margin: 15px 20px;"></div>
 
       <!-- Esta opción solo la verá el Admin en su menú lateral -->
       <ion-menu-toggle auto-hide="false" *ngIf="user()?.role === 'admin'">

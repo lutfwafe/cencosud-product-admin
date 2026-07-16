@@ -1,0 +1,116 @@
+<app-header title="Auditoría de Rack"></app-header>
+
+<ion-content class="ion-padding" style="--background: #f8fafc;">
+  <div style="max-width: 600px; margin: 0 auto;">
+
+    <ion-card mode="ios"
+      style="border-radius: 15px; margin-bottom: 20px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); background: white;">
+      <ion-card-content>
+        <p class="text-muted" style="margin-top: 0;">Selecciona el Rack a auditar. Las ubicaciones están sincronizadas
+          con tu hoja de cálculo.</p>
+        <ion-item lines="none" style="--background: #f1f5f9; border-radius: 10px;">
+          <ion-icon slot="start" name="layers-outline" color="primary"></ion-icon>
+          <ion-select [(ngModel)]="selectedRack" (ionChange)="filterByRack()" placeholder="Seleccionar Rack"
+            interface="action-sheet" style="width: 100%; font-weight: bold;">
+            <ion-select-option *ngFor="let rack of rackList" [value]="rack">{{ rack | uppercase }}</ion-select-option>
+          </ion-select>
+        </ion-item>
+
+        <div *ngIf="loading"
+          style="display: flex; align-items: center; gap: 10px; margin-top: 10px; color: var(--ion-color-medium); font-size: 0.8rem;">
+          <ion-spinner name="dots"></ion-spinner> Sincronizando Racks...
+        </div>
+      </ion-card-content>
+    </ion-card>
+
+    <div *ngIf="selectedRack && productsInRack.length === 0" style="text-align: center; padding: 40px 20px;">
+      <ion-icon name="checkmark-done-circle-outline" style="font-size: 80px; color: #10b981; opacity: 0.5;"></ion-icon>
+      <h3 style="color: var(--ion-color-dark); font-weight: bold;">Rack Vacío</h3>
+      <p class="text-muted">No hay productos asignados al rack {{ selectedRack | uppercase }}.</p>
+    </div>
+
+    <div *ngIf="productsInRack.length > 0">
+      <h3 style="font-weight: 800; font-size: 1.1rem; color: #334155; margin-bottom: 15px;">
+        Productos en {{ selectedRack | uppercase }} ({{ productsInRack.length }})
+      </h3>
+
+      <ion-card *ngFor="let p of productsInRack" mode="ios"
+        style="border-radius: 15px; margin-bottom: 15px; border-left: 5px solid var(--ion-color-primary); background: white;">
+
+        <ion-card-header style="padding-bottom: 5px;">
+          <ion-card-title style="font-size: 1.1rem; font-weight: bold;">{{ p.name }}</ion-card-title>
+          <ion-card-subtitle style="font-size: 0.82rem;">
+            SAP: <strong>{{ p.sap }}</strong> | EAN: {{ p.ean }}
+            <span *ngIf="p.dun14 && p.dun14 !== '-'"> | DUN14: <strong style="color: #4a5568;">{{ p.dun14
+                }}</strong></span>
+          </ion-card-subtitle>
+        </ion-card-header>
+
+        <ion-card-content>
+          <div
+            style="background: #f8fafc; padding: 12px 15px; border-radius: 12px; margin-bottom: 15px; border: 1px dashed #cbd5e1;">
+            <div
+              style="font-size: 0.75rem; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;">
+              Stock Teórico Sistema
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+              <div
+                style="background: white; padding: 8px 12px; border-radius: 8px; border: 1px solid #e2e8f0; display: flex; flex-direction: column;">
+                <span style="font-size: 0.8rem; color: #718096;">📦 En Cajas</span>
+                <strong style="font-size: 1.2rem; color: var(--ion-color-primary); font-weight: 800; margin-top: 2px;">
+                  {{ (p.stock / (p.unitsPerBox || 1)) | number:'1.0-1' }} cjs
+                </strong>
+              </div>
+
+              <div
+                style="background: white; padding: 8px 12px; border-radius: 8px; border: 1px solid #e2e8f0; display: flex; flex-direction: column;">
+                <span style="font-size: 0.8rem; color: #718096;">🔢 En Unidades</span>
+                <strong style="font-size: 1.2rem; color: var(--ion-color-dark); font-weight: 800; margin-top: 2px;">
+                  {{ p.stock }} unds
+                </strong>
+              </div>
+            </div>
+
+            <div style="font-size: 0.72rem; color: #94a3b8; text-align: right; margin-top: 6px; font-weight: 600;">
+              Empaque: {{ p.unitsPerBox || 1 }} U/Caja
+            </div>
+          </div>
+
+          <ion-segment [(ngModel)]="auditModes[p.id!]" mode="ios" style="margin-bottom: 15px; background: #f1f5f9;">
+            <ion-segment-button value="boxes">
+              <ion-label style="font-weight: bold;">Cajas</ion-label>
+            </ion-segment-button>
+            <ion-segment-button value="units">
+              <ion-label style="font-weight: bold;">Unidades</ion-label>
+            </ion-segment-button>
+          </ion-segment>
+
+          <ion-item lines="none" style="--background: white; border: 1px solid #e2e8f0; border-radius: 10px;">
+            <ion-icon [name]="auditModes[p.id!] === 'boxes' ? 'cube-outline' : 'scan-outline'" slot="start"
+              color="medium"></ion-icon>
+            <ion-input type="number" [(ngModel)]="physicalCounts[p.id!]"
+              [placeholder]="auditModes[p.id!] === 'boxes' ? 'Ej: 5' : 'Ej: 60'"
+              [label]="auditModes[p.id!] === 'boxes' ? 'Stock Físico (Cajas)' : 'Stock Físico (Unds)'"
+              labelPlacement="floating" style="font-weight: bold; font-size: 1.1rem;" min="0"></ion-input>
+          </ion-item>
+
+          <div *ngIf="getEquivalentUnits(p) !== null">
+            <p style="font-size: 0.9rem; font-weight: bold; text-align: right; margin: 10px 0 5px 0;"
+              [ngStyle]="{'color': (getEquivalentUnits(p)! - (p.stock || 0)) > 0 ? '#10b981' : ((getEquivalentUnits(p)! - (p.stock || 0)) < 0 ? '#ef4444' : '#64748b')}">
+              Diferencia Neta: {{ (getEquivalentUnits(p)! - (p.stock || 0)) > 0 ? '+' : '' }}{{ getEquivalentUnits(p)! -
+              (p.stock || 0) }} unds
+            </p>
+          </div>
+
+          <ion-button (click)="confirmAudit(p)" expand="block" mode="ios" color="primary"
+            [disabled]="getEquivalentUnits(p) === null" style="margin-top: 15px; --border-radius: 10px; height: 48px;">
+            Guardar Ajuste
+            <ion-icon slot="end" name="save-outline"></ion-icon>
+          </ion-button>
+        </ion-card-content>
+
+      </ion-card>
+    </div>
+  </div>
+</ion-content>

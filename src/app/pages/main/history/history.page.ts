@@ -42,7 +42,6 @@ export class HistoryPage implements OnInit {
       const { CapacitorHttp } = await import('@capacitor/core');
       const response = await CapacitorHttp.get({ url: this.GOOGLE_URL });
 
-      // 🔍 MÓDULO DE DIAGNÓSTICO EN VIVO PARA HISTORIAL (GET)
       if (response.status !== 200) {
         this.utilsSvc.presentToast({
           message: `⚠️ Error de lectura Google Sheets (HTTP Status: ${response.status})`,
@@ -72,11 +71,17 @@ export class HistoryPage implements OnInit {
     }
   }
 
+  // 1. MODIFICADO: Ahora incluye "location" para poder filtrar directo por el ID del rack
   get filteredMovements() {
     if (!this.searchQuery.trim()) return this.movements;
     const query = this.searchQuery.toLowerCase().trim();
     return this.movements.filter((m: any) =>
-      m.productName?.toLowerCase().includes(query) || m.sap?.toLowerCase().includes(query) || m.ean?.toLowerCase().includes(query) || String(m.dun14 || '').toLowerCase().includes(query) || m.userName?.toLowerCase().includes(query)
+      m.productName?.toLowerCase().includes(query) ||
+      m.sap?.toLowerCase().includes(query) ||
+      m.ean?.toLowerCase().includes(query) ||
+      String(m.dun14 || '').toLowerCase().includes(query) ||
+      m.userName?.toLowerCase().includes(query) ||
+      m.location?.toLowerCase().includes(query)
     );
   }
 
@@ -113,9 +118,11 @@ export class HistoryPage implements OnInit {
       });
 
       let sumIn = 0; let sumOut = 0;
+
+      // 2. MODIFICADO: Sumar los flujos de auditorías (ajuste_positivo y ajuste_negativo) a las barras
       movsDelDia.forEach((m: any) => {
-        if (m.type === 'inbound') sumIn += m.amount;
-        if (m.type === 'outbound') sumOut += m.amount;
+        if (m.type === 'inbound' || m.type === 'ajuste_positivo') sumIn += m.amount;
+        if (m.type === 'outbound' || m.type === 'ajuste_negativo') sumOut += m.amount;
       });
       inData.push(sumIn); outData.push(sumOut);
     }
@@ -125,8 +132,9 @@ export class HistoryPage implements OnInit {
       data: {
         labels: labels,
         datasets: [
-          { label: 'Recepción (+)', data: inData, backgroundColor: '#10DC60', borderRadius: 4 },
-          { label: 'Picking (-)', data: outData, backgroundColor: '#F04141', borderRadius: 4 }
+          // 3. MODIFICADO: Ajustamos las etiquetas del gráfico para ser más descriptivos con la operación
+          { label: 'Ingresos / Ajustes (+)', data: inData, backgroundColor: '#10DC60', borderRadius: 4 },
+          { label: 'Egresos / Ajustes (-)', data: outData, backgroundColor: '#F04141', borderRadius: 4 }
         ]
       },
       options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }

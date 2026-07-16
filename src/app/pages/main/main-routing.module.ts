@@ -7,7 +7,7 @@ const routes: Routes = [
   {
     path: '',
     component: MainPage,
-    // 👇 Al meter las páginas dentro de 'children', obligamos a Angular a mostrarlas DENTRO del menú lateral
+    // Con las páginas dentro de 'children', obligamos a Angular a mostrarlas DENTRO del menú lateral
     children: [
       {
         path: '',
@@ -22,10 +22,14 @@ const routes: Routes = [
         path: 'profile',
         loadChildren: () => import('./profile/profile.module').then(m => m.ProfilePageModule)
       },
-      // 👇 NUEVA RUTA: Conecta el Kardex / Historial de Google Drive
       {
         path: 'history',
         loadChildren: () => import('./history/history.module').then(m => m.HistoryPageModule)
+      },
+      // 👇 MOVIDA AQUÍ: Ahora la Auditoría mantendrá el menú lateral del Darkstore
+      {
+        path: 'audit',
+        loadChildren: () => import('./audit/audit.module').then(m => m.AuditPageModule)
       }
     ]
   },
@@ -34,7 +38,6 @@ const routes: Routes = [
     loadChildren: () => import('./admin-dashboard/admin-dashboard.module').then(m => m.AdminDashboardPageModule),
     canActivate: [AdminGuard]
   }
-
 ];
 
 @NgModule({

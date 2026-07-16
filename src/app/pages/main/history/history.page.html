@@ -46,17 +46,27 @@
       <ion-list *ngIf="filteredMovements.length > 0" lines="none" style="background: transparent;">
         <ion-card *ngFor="let m of filteredMovements" class="movement-card" mode="ios">
           <ion-item>
-            <div slot="start" class="icon-wrapper" [ngClass]="m.type === 'inbound' ? 'inbound-bg' : 'outbound-bg'">
-              <ion-icon [name]="m.type === 'inbound' ? 'arrow-down-outline' : 'arrow-up-outline'"
-                [color]="m.type === 'inbound' ? 'success' : 'danger'"></ion-icon>
+            <div slot="start" class="icon-wrapper"
+              [ngClass]="m.type === 'inbound' || m.type === 'ajuste_positivo' ? 'inbound-bg' : 'outbound-bg'">
+              <ion-icon
+                [name]="m.type === 'inbound' || m.type === 'ajuste_positivo' ? 'arrow-down-outline' : 'arrow-up-outline'"
+                [color]="m.type === 'inbound' || m.type === 'ajuste_positivo' ? 'success' : 'danger'"></ion-icon>
             </div>
 
             <ion-label>
               <h2 style="font-weight: 700; font-size: 1rem; color: var(--ion-color-dark); white-space: normal;">
                 {{ m.productName }}
               </h2>
+
+              <ion-chip *ngIf="m.type === 'ajuste_positivo' || m.type === 'ajuste_negativo'"
+                [color]="m.type === 'ajuste_positivo' ? 'success' : 'danger'"
+                style="font-size: 0.65rem; height: 18px; padding: 0 6px; margin: 4px 0 2px 0; font-weight: bold; font-family: monospace;">
+                AUDITORÍA ({{ m.type === 'ajuste_positivo' ? 'SOBRANTE' : 'FALTANTE' }})
+              </ion-chip>
+
               <p style="font-size: 0.8rem; margin-top: 4px; color: var(--ion-color-dark);">
-                SAP: <strong>{{ m.sap }}</strong>
+                SAP: <strong>{{ m.sap }}</strong> <span *ngIf="m.location">| Ubic: <strong>{{ m.location | uppercase
+                    }}</strong></span>
               </p>
               <p style="font-size: 0.8rem; margin-top: 2px;">
                 <ion-icon name="person-circle-outline" style="vertical-align: middle;"></ion-icon> {{ m.userName }}
@@ -68,8 +78,9 @@
             </ion-label>
 
             <div slot="end" class="ion-text-right">
-              <strong [class]="m.type === 'inbound' ? 'text-success' : 'text-danger'" style="font-size: 1.3rem;">
-                {{ m.type === 'inbound' ? '+' : '-' }}{{ m.amount }}
+              <strong [ngClass]="m.type === 'inbound' || m.type === 'ajuste_positivo' ? 'text-success' : 'text-danger'"
+                style="font-size: 1.3rem;">
+                {{ m.type === 'inbound' || m.type === 'ajuste_positivo' ? '+' : '-' }}{{ m.amount }}
               </strong>
               <div style="font-size: 0.75rem; color: var(--ion-color-medium); margin-top: 5px; font-weight: bold;">
                 En Rack: {{ m.newStock }}
