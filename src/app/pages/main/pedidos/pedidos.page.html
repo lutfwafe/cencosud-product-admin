@@ -1,0 +1,231 @@
+<app-header title="Gestión de Pedidos"></app-header>
+
+<ion-content class="ion-padding" style="--background: #f8fafc;">
+  <!-- Estado de Carga -->
+  <div *ngIf="loading" class="ion-text-center ion-padding-top" style="margin-top: 40px;">
+    <ion-spinner name="crescent" color="primary"></ion-spinner>
+    <p class="text-muted" style="margin-top: 10px;">Sincronizando pedidos y Rolls con Drive...</p>
+  </div>
+
+  <!-- VISTA 1: GRID DE LOCALES -->
+  <div *ngIf="!loading && !selectedLocalGroup">
+    <h3 style="font-weight: 800; color: #1e293b; margin-bottom: 15px;">Locales / Orígenes con Pedidos</h3>
+
+    <div *ngIf="localesGroup.length === 0" class="ion-text-center ion-padding" style="margin-top: 50px;">
+      <ion-icon name="cube-outline" style="font-size: 60px; color: #94a3b8;"></ion-icon>
+      <p class="text-muted">No hay pedidos pendientes cargados en el sistema.</p>
+    </div>
+
+    <div class="locales-grid">
+      <div *ngFor="let local of localesGroup" class="local-card" (click)="selectLocal(local)">
+        <div class="local-icon">
+          <ion-icon name="storefront-outline"></ion-icon>
+        </div>
+
+        <h2 class="local-title">{{ local.nombreProveedor }}</h2>
+        <span class="local-code">Cód. Prov: {{ local.proveedor }}</span>
+
+        <div
+          style="margin: 10px 0; padding: 8px; background: #f8fafc; border-radius: 10px; border: 1px dashed #cbd5e1; text-align: center;">
+          <span
+            style="color: #64748b; font-size: 0.68rem; display: block; font-weight: 700; text-transform: uppercase;">Local
+            Destino</span>
+          <strong style="color: #0f172a; font-size: 0.88rem;">{{ local.nombreCe }}</strong>
+          <span style="color: #64748b; font-size: 0.75rem;"> ({{ local.ce }})</span>
+        </div>
+
+        <div class="local-badge">
+          {{ getPendingItemsCount(local.items) }} Pendientes / {{ local.items.length }} Totales
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- VISTA 2: DETALLE DEL LOCAL SELECCIONADO -->
+  <div *ngIf="!loading && selectedLocalGroup">
+
+    <ion-button fill="clear" color="medium" (click)="selectedLocalGroup = null" style="margin-bottom: 5px;">
+      <ion-icon slot="start" name="arrow-back-outline"></ion-icon>
+      Volver a Locales
+    </ion-button>
+
+    <div class="detail-header">
+      <h1 class="header-title">
+        {{ selectedLocalGroup.nombreProveedor }} ({{ selectedLocalGroup.proveedor }})
+      </h1>
+      <p style="font-size: 0.92rem; color: #475569; margin: 4px 0 0 0; font-weight: 600;">
+        Destino: <strong>{{ selectedLocalGroup.nombreCe }}</strong> — Código Ce: {{ selectedLocalGroup.ce }}
+      </p>
+    </div>
+
+    <div class="divider-line"></div>
+
+    <!-- PESTAÑAS: PENDIENTES VS CONTENIDO DE ROLLS -->
+    <ion-segment [(ngModel)]="activeTab" mode="ios"
+      style="margin-bottom: 20px; background: #e2e8f0; border-radius: 12px; padding: 3px;">
+      <ion-segment-button value="pendientes">
+        <ion-label style="font-weight: 800;">📋 Pendientes ({{ getPendingItemsCount(selectedLocalGroup.items)
+          }})</ion-label>
+      </ion-segment-button>
+      <ion-segment-button value="rolls">
+        <ion-label style="font-weight: 800;">📦 Contenido Rolls ({{ activeRollsList.length }})</ion-label>
+      </ion-segment-button>
+    </ion-segment>
+
+    <!-- PESTAÑA 1: LISTA DE PRODUCTOS PENDIENTES -->
+    <div *ngIf="activeTab === 'pendientes'">
+      <div *ngIf="getPendingItemsCount(selectedLocalGroup.items) === 0" class="ion-text-center ion-padding py-5">
+        <ion-icon name="checkmark-circle-outline" style="font-size: 70px; color: #10b981;"></ion-icon>
+        <h3 style="font-weight: 800; color: #0f172a; margin-top: 10px;">¡Pedido Completado!</h3>
+        <p class="text-muted">Toda la mercadería ha sido recolectada y asignada a sus respectivos Rolls.</p>
+      </div>
+
+      <ion-card *ngFor="let item of getPendingItems(selectedLocalGroup.items)" mode="ios" class="product-order-card"
+        style="border-left: 5px solid #3b82f6;">
+        <ion-card-content>
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
+            <div style="flex: 1;">
+              <h2 style="font-weight: 800; font-size: 1rem; color: #0f172a; margin: 0 0 4px 0;">
+                {{ item.textoBreve }}
+              </h2>
+              <p style="font-size: 0.82rem; color: #64748b; margin: 0;">
+                SAP: <strong>{{ item.articulo }}</strong> | OC/Doc: <strong>{{ item.docCompra }}</strong>
+              </p>
+            </div>
+
+            <ion-chip color="primary" style="font-weight: bold; font-size: 0.8rem; height: 26px;">
+              {{ item.ctdReparto }} {{ item.ump }}
+            </ion-chip>
+          </div>
+
+          <!-- MÓDULO DE PICKEYO Y ASIGNACIÓN A ROLL -->
+          <div
+            style="margin-top: 15px; padding: 12px; background: #f8fafc; border-radius: 12px; border: 1px solid #e2e8f0;">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: center;">
+
+              <!-- Selector Dinámico de Rolls -->
+              <div>
+                <span style="font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Asignar a
+                  Roll:</span>
+                <ion-select [(ngModel)]="selectedRolls[item.rowIndex]"
+                  (ionChange)="onRollSelectChange(item.rowIndex, $event)" interface="popover" mode="ios"
+                  style="background: white; border: 1px solid #cbd5e1; border-radius: 8px; font-weight: bold; padding: 4px 8px; font-size: 0.85rem; margin-top: 4px;">
+
+                  <ion-select-option *ngFor="let rollName of activeRollsList" [value]="rollName">
+                    {{ rollName }}
+                  </ion-select-option>
+
+                  <ion-select-option value="NEW_ROLL">
+                    ➕ Crear Nuevo Roll...
+                  </ion-select-option>
+                </ion-select>
+              </div>
+
+              <!-- Cantidad Enviada -->
+              <div>
+                <span style="font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Cantidad
+                  Enviada:</span>
+                <ion-input type="number" [(ngModel)]="pickedAmounts[item.rowIndex]" [max]="item.ctdReparto" min="1"
+                  mode="ios"
+                  style="background: white; border: 1px solid #cbd5e1; border-radius: 8px; font-weight: bold; font-size: 0.9rem; text-align: center; margin-top: 4px;">
+                </ion-input>
+              </div>
+            </div>
+
+            <ion-button (click)="confirmPickItem(item)" expand="block" mode="ios" color="success" size="small"
+              style="margin-top: 12px; font-weight: bold; height: 38px;">
+              <ion-icon name="checkmark-circle-outline" slot="start"></ion-icon>
+              Confirmar e Ingresar a {{ selectedRolls[item.rowIndex] || 'Roll 1' }}
+            </ion-button>
+          </div>
+        </ion-card-content>
+      </ion-card>
+    </div>
+
+    <!-- PESTAÑA 2: CONTENIDO DE ROLLS CON HERRAMIENTAS DE COPIADO SAP -->
+    <div *ngIf="activeTab === 'rolls'">
+      <div *ngIf="activeRollsList.length === 0" class="ion-text-center ion-padding py-5">
+        <ion-icon name="cube-outline" style="font-size: 60px; color: #94a3b8;"></ion-icon>
+        <p class="text-muted">Aún no se ha empaquetado mercadería en ningún Roll para este destino.</p>
+      </div>
+
+      <div *ngIf="activeRollsList.length > 0">
+        <!-- Selector de Roll a Inspeccionar -->
+        <div style="margin-bottom: 15px;">
+          <span style="font-weight: 700; color: #475569; font-size: 0.85rem; display: block; margin-bottom: 8px;">
+            Selecciona el Roll a inspeccionar:
+          </span>
+          <div style="display: flex; gap: 8px; overflow-x: auto; padding-bottom: 5px;">
+            <ion-chip *ngFor="let rName of activeRollsList"
+              [color]="selectedRollToInspect === rName ? 'primary' : 'medium'" (click)="selectedRollToInspect = rName"
+              style="font-weight: bold; font-size: 0.85rem; cursor: pointer;">
+              <ion-icon name="archive-outline"></ion-icon>
+              {{ rName }} ({{ getRollItemsCount(rName) }} SKUs)
+            </ion-chip>
+          </div>
+        </div>
+
+        <!-- MÓDULO DEL ROLL SELECCIONADO CON BOTONES DE COPIADO -->
+        <div *ngIf="selectedRollToInspect">
+          <div
+            style="background: #eff6ff; padding: 14px 16px; border-radius: 14px; border: 1px solid #bfdbfe; margin-bottom: 15px;">
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <span style="font-weight: 800; color: #1e40af; font-size: 1rem;">
+                📦 Mercadería en {{ selectedRollToInspect }}
+              </span>
+              <span
+                style="font-weight: bold; color: #1e3a8a; font-size: 0.85rem; background: #dbeafe; padding: 4px 10px; border-radius: 8px;">
+                Total: {{ getRollTotalUnits(selectedRollToInspect) }} Unidades
+              </span>
+            </div>
+
+            <!-- BOTONES DE ACCIÓN PARA EXTRACCIÓN A PORTAPAPELES SAP -->
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+              <ion-button (click)="copyRollSaps()" fill="solid" color="primary" size="small" mode="ios"
+                style="font-weight: bold; flex: 1;">
+                <ion-icon name="copy-outline" slot="start"></ion-icon>
+                Copiar SAPs del {{ selectedRollToInspect }}
+              </ion-button>
+
+              <ion-button (click)="copyRollDocs()" fill="solid" color="tertiary" size="small" mode="ios"
+                style="font-weight: bold; flex: 1;">
+                <ion-icon name="document-text-outline" slot="start"></ion-icon>
+                Copiar OCs / Docs del {{ selectedRollToInspect }}
+              </ion-button>
+            </div>
+          </div>
+
+          <!-- DETALLE DE PRODUCTOS CON CANTIDADES DESTACADAS -->
+          <ion-card *ngFor="let item of getItemsInRoll(selectedRollToInspect)" mode="ios" class="product-order-card"
+            style="border-left: 5px solid #10b981;">
+            <ion-card-content>
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                <div style="flex: 1;">
+                  <h2 style="font-weight: 800; font-size: 0.95rem; color: #0f172a; margin: 0 0 4px 0;">
+                    {{ item.textoBreve }}
+                  </h2>
+                  <p style="font-size: 0.82rem; color: #64748b; margin: 0;">
+                    SAP: <strong style="color: #0f172a;">{{ item.articulo }}</strong> | OC/Doc: <strong
+                      style="color: #0f172a;">{{ item.docCompra }}</strong>
+                  </p>
+                </div>
+
+                <!-- CANTIDADES PARA VERIFICACIÓN/AJUSTE EN SAP -->
+                <div style="text-align: right; min-width: 90px;">
+                  <span style="font-size: 1.15rem; font-weight: 900; color: #059669; display: block;">
+                    {{ item.ctdEntr }} {{ item.ump }}
+                  </span>
+                  <span style="font-size: 0.72rem; color: #64748b; font-weight: 600;">
+                    (Solicitado: {{ item.ctdReparto }} {{ item.ump }})
+                  </span>
+                </div>
+              </div>
+            </ion-card-content>
+          </ion-card>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</ion-content>

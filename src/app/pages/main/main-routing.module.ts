@@ -30,6 +30,10 @@ const routes: Routes = [
       {
         path: 'audit',
         loadChildren: () => import('./audit/audit.module').then(m => m.AuditPageModule)
+      },
+      {
+        path: 'pedidos',
+        loadChildren: () => import('./pedidos/pedidos.module').then(m => m.PedidosPageModule)
       }
     ]
   },
@@ -37,7 +41,12 @@ const routes: Routes = [
     path: 'admin-dashboard',
     loadChildren: () => import('./admin-dashboard/admin-dashboard.module').then(m => m.AdminDashboardPageModule),
     canActivate: [AdminGuard]
+  },
+  {
+    path: 'pedidos',
+    loadChildren: () => import('./pedidos/pedidos.module').then(m => m.PedidosPageModule)
   }
+
 ];
 
 @NgModule({

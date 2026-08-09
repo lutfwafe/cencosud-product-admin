@@ -36,12 +36,20 @@
         </ion-item>
       </ion-menu-toggle>
 
-      <!-- 👇 NUEVA SECCIÓN AGREGADA: Redirecciona a la pantalla de inventario cíclico por slot -->
       <ion-menu-toggle auto-hide="false">
         <ion-item routerLink="/main/audit" routerDirection="root" detail="false"
           style="--border-radius: 12px; margin: 4px 10px;">
           <ion-icon color="secondary" slot="start" name="clipboard-outline"></ion-icon>
           <ion-label style="font-weight: 600; color: var(--ion-color-dark);">Auditoría por Rack</ion-label>
+        </ion-item>
+      </ion-menu-toggle>
+
+      <!-- 🚚 NUEVA SECCIÓN: Gestión de Pedidos -->
+      <ion-menu-toggle auto-hide="false">
+        <ion-item routerLink="/main/pedidos" routerDirection="root" detail="false"
+          style="--border-radius: 12px; margin: 4px 10px;">
+          <ion-icon color="tertiary" slot="start" name="receipt-outline"></ion-icon>
+          <ion-label style="font-weight: 600; color: var(--ion-color-dark);">Gestión de Pedidos</ion-label>
         </ion-item>
       </ion-menu-toggle>
 

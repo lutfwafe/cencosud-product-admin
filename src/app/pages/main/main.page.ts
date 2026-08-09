@@ -7,7 +7,16 @@ import { FirebaseService } from 'src/app/services/firebase';
 import { Product } from 'src/app/models/product.model';
 import { ManageStockComponent } from 'src/app/shared/components/manage-stock/manage-stock.component';
 import { addIcons } from 'ionicons';
-import { homeOutline, cubeOutline, logOutOutline, analyticsOutline, pieChartOutline, clipboardOutline } from 'ionicons/icons';
+// 1. Agregamos receiptOutline a las importaciones
+import {
+  homeOutline,
+  cubeOutline,
+  logOutOutline,
+  analyticsOutline,
+  pieChartOutline,
+  clipboardOutline,
+  receiptOutline
+} from 'ionicons/icons';
 
 @Component({
   selector: 'app-main',
@@ -22,23 +31,30 @@ export class MainPage implements OnInit {
   firebaseSvc = inject(FirebaseService);
 
   constructor() {
-    // 👇 CAMBIO 2: Registramos analyticsOutline dentro de addIcons para que el HTML lo reconozca
-    addIcons({ homeOutline, cubeOutline, logOutOutline, analyticsOutline, pieChartOutline, clipboardOutline });
+    // 2. Registramos receiptOutline para que se vea el ícono del menú de Pedidos
+    addIcons({
+      homeOutline,
+      cubeOutline,
+      logOutOutline,
+      analyticsOutline,
+      pieChartOutline,
+      clipboardOutline,
+      receiptOutline
+    });
   }
 
   user() {
-    return this.utilsSvc.getFromLocalStorage('user')
+    return this.utilsSvc.getFromLocalStorage('user');
   }
 
   ngOnInit() { }
 
   // Sincroniza desde la colección pública central
-  // Sincroniza desde la colección pública central
   async openStockMovement() {
     const user = this.utilsSvc.getFromLocalStorage('user');
     if (!user) return;
 
-    // 🟢 CONSUMO: 0 LECTURAS ADICIONALES. Lee directamente el arreglo guardado en memoria
+    // CONSUMO: 0 LECTURAS ADICIONALES. Lee directamente el arreglo guardado en memoria
     const activeProducts = this.firebaseSvc.getProductsCurrentValue();
 
     await this.utilsSvc.presentModal({
