@@ -1,4 +1,4 @@
-import { Component, inject, Input, OnInit } from '@angular/core';
+import { Component, inject, Input } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { IonicModule } from '@ionic/angular';
 import { Utils } from 'src/app/services/utils';
@@ -13,7 +13,7 @@ import { Utils } from 'src/app/services/utils';
     CommonModule
   ]
 })
-export class HeaderComponent implements OnInit {
+export class HeaderComponent {
 
   @Input() title!: string;
   @Input() backButton!: string;
@@ -22,7 +22,14 @@ export class HeaderComponent implements OnInit {
   utilsSvc = inject(Utils);
 
 
-  ngOnInit() { }
+  user() {
+    return this.utilsSvc.getFromLocalStorage('user');
+  }
+
+  userInitial() {
+    const user = this.user();
+    return String(user?.name || user?.email || 'DS').trim().charAt(0).toUpperCase();
+  }
 
   dismissModal() {
     this.utilsSvc.dismissModal();

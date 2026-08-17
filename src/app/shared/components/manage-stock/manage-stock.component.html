@@ -1,14 +1,16 @@
 <app-header [isModal]="true" title="Movimientos de Stock"></app-header>
 
 <ion-content class="ion-padding">
+  <ion-progress-bar *ngIf="loadingInventory" type="indeterminate" color="primary"
+    style="height: 3px; position: sticky; top: 0; z-index: 100;"></ion-progress-bar>
   <div class="auth-form" style="margin: 0 auto; max-width: 500px;">
 
     <p class="text-muted ion-text-center">Escanea el código de barras del producto para ajustar sus unidades en el rack.
     </p>
 
-    <ion-button (click)="scanProduct()" expand="block" mode="ios" color="primary" class="ion-margin-bottom">
+    <ion-button (click)="scanProduct()" [disabled]="loadingInventory" expand="block" mode="ios" color="primary" class="ion-margin-bottom">
       <ion-icon slot="start" name="scan-outline"></ion-icon>
-      Escanear Producto (EAN/DUN14)
+      {{ loadingInventory ? 'Sincronizando inventario...' : 'Escanear Producto (EAN/DUN14)' }}
     </ion-button>
 
     <ion-card *ngIf="selectedProduct" mode="ios" style="margin: 20px 0; border: 1px solid #e2e8f0; text-align: left;">
@@ -25,7 +27,7 @@
         <div>SAP: <strong>{{ selectedProduct.sap }}</strong></div>
         <div>EAN: <span class="text-muted">{{ selectedProduct.ean }}</span></div>
         <div style="margin-top: 10px; font-size: 1.1rem; color: var(--ion-color-dark);">
-          Stock Actual: <strong style="color: #059669; font-size: 1.3rem;">{{ selectedProduct.stock }}</strong> unidades
+          Stock actual Google Sheets: <strong style="color: #059669; font-size: 1.3rem;">{{ selectedProduct.stock }}</strong> unidades
         </div>
       </ion-card-content>
     </ion-card>

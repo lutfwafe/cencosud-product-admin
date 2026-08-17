@@ -1,241 +1,381 @@
+:host ion-content {
+  --background: #f8fafc;
+}
+
 .main-container {
-  padding: 16px;
   max-width: 1200px;
   margin: 0 auto;
+  padding: 18px;
 }
 
-// ==== Flexbox Utilities ====
-.d-flex {
-  display: flex !important;
-}
-.align-items-center {
-  align-items: center !important;
-}
-.justify-content-between {
-  justify-content: space-between !important;
-}
-.pb-3 {
-  padding-bottom: 12px !important;
+.mobile-overview {
+  display: none;
 }
 
-// ==== Panel de Estadísticas (Dashboard Stats) ====
+.inventory-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+
+  ion-searchbar {
+    flex: 1;
+    padding: 0;
+    --background: #fff;
+    --border-radius: 14px;
+    --box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+    --color: #0f172a;
+    --icon-color: #4f46e5;
+    --placeholder-color: #94a3b8;
+  }
+
+  ion-button {
+    height: 44px;
+    margin: 0;
+    --border-radius: 13px;
+    --box-shadow: 0 8px 18px rgba(79, 70, 229, 0.22);
+  }
+}
+
+.category-strip {
+  margin-bottom: 16px;
+  padding: 4px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fff;
+
+  ion-segment-button {
+    min-width: max-content;
+    --border-radius: 10px;
+    --indicator-color: #4f46e5;
+    --color: #64748b;
+    --color-checked: #fff;
+
+    ion-label {
+      font-size: 0.76rem;
+      font-weight: 750;
+      text-transform: none;
+    }
+  }
+}
+
 .stats-grid {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 16px;
-  margin-bottom: 20px;
-
-  @media (min-width: 576px) {
-    grid-template-columns: 1fr 1fr;
-  }
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
 }
 
 .stat-card {
   margin: 0;
-  border-radius: 16px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
-  border: 1px solid rgba(0, 0, 0, 0.03);
-  transition: transform 0.2s ease;
-
-  &:hover {
-    transform: translateY(-2px);
-  }
+  overflow: hidden;
+  border: 0;
+  border-radius: 18px;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
 
   ion-card-content {
-    padding: 16px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px;
   }
 }
 
 .profits-card {
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-  color: white;
-
-  .stat-label {
-    color: rgba(255, 255, 255, 0.85);
-  }
-
-  .stat-value {
-    color: white;
-  }
-
-  .stat-icon-wrapper {
-    background: rgba(255, 255, 255, 0.2);
-    color: white;
-  }
+  color: #fff;
+  background: linear-gradient(145deg, #0f766e, #0e7490);
 }
 
 .items-card {
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
-  color: white;
-
-  .stat-label {
-    color: rgba(255, 255, 255, 0.85);
-  }
-
-  .stat-value {
-    color: white;
-  }
-
-  .stat-icon-wrapper {
-    background: rgba(255, 255, 255, 0.2);
-    color: white;
-  }
+  color: #fff;
+  background: linear-gradient(145deg, #4f46e5, #312e81);
 }
 
 .stat-info {
+  min-width: 0;
+
   .stat-label {
-    font-size: 0.85rem;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
     display: block;
     margin-bottom: 4px;
+    color: rgba(255, 255, 255, 0.76);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
   }
 
   .stat-value {
-    font-size: 1.8rem;
-    font-weight: 700;
     margin: 0;
+    color: #fff;
+    font-size: 1.45rem;
+    font-weight: 850;
+    letter-spacing: -0.5px;
   }
 }
 
 .stat-icon-wrapper {
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  font-size: 1.5rem;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 13px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 1.25rem;
 }
 
-// ==== Centered & Empty States ====
-.center-content {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  text-align: center;
-  min-height: 350px;
+.analytics-card {
+  overflow: hidden;
 }
 
-.empty-state {
-  padding: 40px 20px;
+.section-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin: 8px 2px 12px;
 
-  .empty-icon-wrapper {
-    width: 80px;
-    height: 80px;
-    border-radius: 50%;
-    background: rgba(var(--ion-color-primary-rgb), 0.1);
-    color: var(--ion-color-primary);
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    font-size: 3rem;
-    margin-bottom: 20px;
+  span {
+    color: #4f46e5;
+    font-size: 0.66rem;
+    font-weight: 850;
+    letter-spacing: 1.3px;
+    text-transform: uppercase;
   }
 
   h2 {
-    font-size: 1.5rem;
-    font-weight: 700;
-    margin: 0 0 10px 0;
-    color: var(--ion-color-dark);
+    margin: 2px 0 0;
+    color: #0f172a;
+    font-size: 1.18rem;
+    font-weight: 850;
+    letter-spacing: -0.4px;
   }
 
-  p {
-    max-width: 400px;
-    font-size: 0.95rem;
-    color: var(--ion-color-medium);
-    margin: 0 0 20px 0;
-    line-height: 1.4;
-  }
-
-  ion-button {
-    --border-radius: 12px;
-    --box-shadow: 0 4px 12px rgba(var(--ion-color-primary-rgb), 0.3);
-    font-weight: 600;
+  > strong {
+    padding: 5px 9px;
+    border-radius: 9px;
+    color: #4338ca;
+    background: #eef2ff;
+    font-size: 0.72rem;
   }
 }
 
-// ==== Tarjetas de Productos (Product Cards) ====
+.products-container ion-grid {
+  padding: 0;
+}
+
 .product-card {
-  margin: 0 0 16px 0;
-  border-radius: 18px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05);
-  border: 1px solid rgba(0, 0, 0, 0.02);
-  background: white;
+  height: 100%;
+  margin: 0;
   overflow: hidden;
-  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.25s ease;
+  border: 1px solid #e8edf4;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 9px 24px rgba(15, 23, 42, 0.055);
 
-  &:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  ion-card-content {
+    padding: 16px;
   }
 }
 
-.product-image-wrapper {
-  position: relative;
-  width: 100%;
-  padding-top: 80%; // Ratio 5:4
-  background: #f3f4f6;
-  overflow: hidden;
+.product-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
 
-  .product-img {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    transition: transform 0.4s ease;
-  }
+.sku-mark {
+  display: grid;
+  place-items: center;
+  width: 45px;
+  height: 45px;
+  flex: 0 0 45px;
+  border-radius: 14px;
+  color: #4338ca;
+  background: linear-gradient(145deg, #eef2ff, #ecfeff);
+  font-size: 1.35rem;
+}
 
-  &:hover .product-img {
-    transform: scale(1.05);
-  }
+.product-summary {
+  min-width: 0;
+  flex: 1;
+}
+
+.product-heading-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .product-title {
-  font-size: 1.1rem;
-  font-weight: 700;
-  color: var(--ion-color-dark);
-  line-height: 1.3;
-  margin: 0;
-  white-space: nowrap;
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
+  color: #111827;
+  font-size: 0.98rem;
+  font-weight: 800;
+  line-height: 1.25;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
-.product-details {
+.category-badge {
+  flex: 0 0 auto;
+  padding: 4px 7px;
+  border-radius: 8px;
+  color: #475569;
+  background: #f1f5f9;
+  font-size: 0.58rem;
+  font-weight: 850;
+  text-transform: uppercase;
+
+  &[data-category='congelado'] { color: #1d4ed8; background: #dbeafe; }
+  &[data-category='refrigerado'],
+  &[data-category='refri'] { color: #047857; background: #d1fae5; }
+  &[data-category='nonfood'] { color: #6d28d9; background: #ede9fe; }
+}
+
+.product-codes {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin-top: 6px;
+  color: #94a3b8;
+  font-size: 0.68rem;
+
+  strong { color: #475569; }
+}
+
+.product-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  margin-top: 10px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid #f1f5f9;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 10px;
+  border-radius: 13px;
+  background: #f8fafc;
+}
 
-  .price-tag {
-    font-size: 1.25rem;
-    font-weight: 800;
-    color: var(--ion-color-primary);
-  }
+.location-pill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: #4338ca;
+  font-size: 0.72rem;
+  font-weight: 800;
 
-  .sales-tag {
-    font-size: 0.85rem;
-    color: var(--ion-color-medium);
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
+
+.stock-metric,
+.boxes-metric {
+  padding-left: 10px;
+  border-left: 1px solid #e2e8f0;
+  text-align: right;
+
+  small {
+    display: block;
+    color: #94a3b8;
+    font-size: 0.58rem;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  strong {
+    display: block;
+    margin-top: 1px;
+    color: #0f766e;
+    font-size: 0.84rem;
+
+    span { color: #64748b; font-size: 0.61rem; }
+  }
+}
+
+.boxes-metric strong { color: #334155; }
 
 .product-actions {
-  .action-btn {
-    --padding-start: 8px;
-    --padding-end: 8px;
-    font-weight: 600;
-    margin: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 9px;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 9px;
+    border: 0;
+    border-radius: 9px;
+    color: #4338ca;
+    background: #eef2ff;
+    font-size: 0.69rem;
+    font-weight: 750;
+  }
+
+  .danger-action { color: #be123c; background: #fff1f2; }
+}
+
+.center-content {
+  display: flex;
+  min-height: 350px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.empty-state {
+  padding: 38px 20px;
+
+  .empty-icon-wrapper {
+    display: grid;
+    place-items: center;
+    width: 76px;
+    height: 76px;
+    margin-bottom: 18px;
+    border-radius: 24px;
+    color: #4f46e5;
+    background: #eef2ff;
+    font-size: 2.5rem;
   }
 }
 
-// ==== Botón Flotante ====
 ion-fab-button {
-  --box-shadow: 0 4px 16px rgba(var(--ion-color-primary-rgb), 0.4);
+  --box-shadow: 0 10px 24px rgba(79, 70, 229, 0.32);
+}
+
+@media (max-width: 768px) {
+  .category-strip {
+    margin-bottom: 12px;
+  }
+
+  .stats-grid {
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+
+  .stat-card ion-card-content { padding: 12px; }
+  .stat-info .stat-label { font-size: 0.56rem; letter-spacing: 0; }
+  .stat-info .stat-value { font-size: 1rem; }
+  .stat-icon-wrapper { width: 34px; height: 34px; flex-basis: 34px; font-size: 1rem; }
+
+  .analytics-card { display: none; }
+
+  .products-container ion-col {
+    padding: 0 0 10px;
+  }
+
+  .product-card ion-card-content { padding: 13px; }
+
+  ion-fab {
+    bottom: 82px;
+    right: 4px;
+  }
 }

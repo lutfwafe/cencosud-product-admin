@@ -2,10 +2,10 @@ import { Component, Input, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { IonicModule } from '@ionic/angular';
-import { FirebaseService } from 'src/app/services/firebase';
 import { Utils } from 'src/app/services/utils';
 import { Product } from 'src/app/models/product.model';
 import { HeaderComponent } from '../header/header.component';
+import { GoogleSheetsInventoryService } from 'src/app/services/google-sheets-inventory.service';
 
 import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
 import { addIcons } from 'ionicons';
@@ -24,12 +24,27 @@ export class ManageStockComponent implements OnInit {
   selectedProduct: Product | null = null;
   transactionAmount: number = 1;
   movementUnit: 'boxes' | 'units' = 'boxes';
+  loadingInventory = false;
 
-  firebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils);
+  private inventorySvc = inject(GoogleSheetsInventoryService);
 
   constructor() { addIcons({ scanOutline, copyOutline, cubeOutline, informationCircleOutline }); }
-  ngOnInit() { }
+  async ngOnInit() {
+    this.loadingInventory = true;
+    try {
+      this.products = await this.inventorySvc.loadInventory(false);
+    } catch (error: any) {
+      this.utilsSvc.presentToast({
+        message: error?.message || 'No se pudo cargar el inventario de Google Sheets.',
+        duration: 3500,
+        color: 'danger',
+        position: 'middle'
+      });
+    } finally {
+      this.loadingInventory = false;
+    }
+  }
 
   async scanProduct() {
     const status = await BarcodeScanner.checkPermissions();
@@ -75,9 +90,7 @@ export class ManageStockComponent implements OnInit {
     const loading = await this.utilsSvc.loading();
     await loading.present();
 
-    const path = `products/${this.selectedProduct.id}`;
-
-    this.firebaseSvc.updateDocument(path, { stock: newStock }).then(async () => {
+    try {
       const user = this.utilsSvc.getFromLocalStorage('user');
       const movement = {
         date: Date.now(),
@@ -93,45 +106,24 @@ export class ManageStockComponent implements OnInit {
         location: this.selectedProduct!.location || '-'
       };
 
-      await this.firebaseSvc.addDocument('movements', movement);
-
-      // 🔍 MÓDULO DE DIAGNÓSTICO EN VIVO PARA EXCEL (POST)
-      try {
-        const { CapacitorHttp } = await import('@capacitor/core');
-        const GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbyWD_z8xRMH2VLctObdsL7SMYHDmSnyNC1jzCnPwmXoyTCXMqbU-DuPZvxxAzPPSDeh/exec';
-
-        CapacitorHttp.post({
-          url: GOOGLE_URL,
-          headers: { 'Content-Type': 'application/json' },
-          data: movement
-        }).then((response) => {
-          // Si no devuelve un código de éxito (200 o 201), te avisa qué pasó
-          if (response.status !== 200 && response.status !== 201) {
-            this.utilsSvc.presentToast({
-              message: `⚠️ Google Sheets rechazó el guardado (HTTP Status: ${response.status})`,
-              duration: 5000,
-              color: 'warning',
-              position: 'bottom'
-            });
-          }
-        }).catch(err => {
-          // Alerta directa si la petición rebota antes de llegar a los servidores de Google
-          this.utilsSvc.presentToast({
-            message: `❌ Error de red local enviando a Excel: ${err.message || JSON.stringify(err)}`,
-            duration: 5000,
-            color: 'danger',
-            position: 'bottom'
-          });
-        });
-      } catch (httpErr: any) {
-        console.error(httpErr);
-      }
+      // El movimiento se confirma primero en Google Sheets, que es la fuente
+      // autoritativa. La interfaz nunca muestra un stock que Sheets no guardó.
+      await this.inventorySvc.postMovement(movement);
 
       if (this.selectedProduct) this.selectedProduct.stock = newStock;
+
       this.utilsSvc.presentToast({ message: type === 'inbound' ? `🟢 Recepción exitosa (+${computedUnits} unds)` : `🔴 Despacho exitoso (-${computedUnits} unds)`, duration: 2000, color: 'success', position: 'middle' });
       this.transactionAmount = 1;
-    }).catch(error => {
-      this.utilsSvc.presentToast({ message: error.message, duration: 2500, color: 'danger', position: 'middle' });
-    }).finally(() => loading.dismiss());
+    } catch (error: any) {
+      this.utilsSvc.presentToast({
+        message: error?.message || 'No se pudo actualizar el stock en Google Sheets.',
+        duration: 4000,
+        color: 'danger',
+        position: 'middle'
+      });
+    } finally {
+      await loading.dismiss();
+    }
   }
+
 }

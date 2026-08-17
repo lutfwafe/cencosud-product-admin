@@ -9,6 +9,10 @@
  * https://ionicframework.com/docs/layout/global-stylesheets
  */
 
+/* Estilos globales, limitados internamente al componente app-history. */
+@use "./app/pages/main/history/history.page";
+@use "./app/pages/main/admin-dashboard/admin-dashboard.page";
+
 /* Core CSS required for Ionic components to work properly */
 @import "@ionic/angular/css/core.css";
 
@@ -27,6 +31,64 @@
 
 ion-button {
     text-transform: none;
+}
+
+/* Historial: filas operativas y adaptación responsive. */
+app-history .movement-list { display: flex; flex-direction: column; gap: 8px; }
+app-history .movement-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 15px; border: 1px solid #e9edf4; border-radius: 16px; background: #fff; transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease; }
+app-history .movement-row:hover { transform: translateY(-1px); border-color: #d9deea; box-shadow: 0 10px 24px rgba(51, 65, 85, .07); }
+app-history .movement-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 13px; font-size: 1.15rem; }
+app-history .is-inbound .movement-icon { color: #058b67; background: #eafaf4; }
+app-history .is-outbound .movement-icon { color: #dc3150; background: #fff0f2; }
+app-history .movement-main { min-width: 0; }
+app-history .movement-title-row { display: flex; align-items: center; gap: 9px; }
+app-history .movement-title-row h3 { min-width: 0; margin: 0; overflow: hidden; color: var(--history-ink); font-size: .84rem; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
+app-history .movement-type { flex: 0 0 auto; padding: 4px 7px; border-radius: 7px; color: #087857; background: #eafaf4; font-size: .55rem; font-weight: 850; letter-spacing: .25px; text-transform: uppercase; }
+app-history .is-outbound .movement-type { color: #be123c; background: #fff1f2; }
+app-history .movement-type.audit-type { color: #6d28d9; background: #f3e8ff; }
+app-history .movement-identifiers,
+app-history .movement-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 13px; }
+app-history .movement-identifiers { margin-top: 6px; color: #536078; font-size: .68rem; }
+app-history .movement-identifiers b { margin-right: 3px; color: #94a3b8; font-size: .55rem; }
+app-history .movement-meta { margin-top: 7px; color: #7a879d; font-size: .63rem; }
+app-history .movement-meta span { display: inline-flex; align-items: center; gap: 4px; }
+app-history .movement-meta ion-icon { color: #8b98ad; font-size: .78rem; }
+app-history .movement-value { min-width: 120px; text-align: right; }
+app-history .movement-value strong { display: block; color: #059669; font-size: 1.18rem; font-weight: 850; }
+app-history .is-outbound .movement-value strong { color: #e11d48; }
+app-history .movement-value span { display: inline-flex; align-items: center; gap: 4px; margin-top: 5px; color: #77849a; font-size: .62rem; font-weight: 650; }
+
+@media (max-width: 800px) {
+    app-history .history-shell { width: min(100% - 24px, 680px); padding-top: 18px; }
+    app-history .history-intro h1 { font-size: 1.35rem; }
+    app-history .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    app-history .chart-wrap { height: 215px; }
+}
+
+@media (max-width: 520px) {
+    app-history .history-intro { align-items: flex-start; }
+    app-history .history-intro p { max-width: 260px; }
+    app-history .sync-status { padding: 8px; font-size: 0; }
+    app-history .search-panel { grid-template-columns: 1fr 48px; }
+    app-history .scan-button { min-width: 48px; }
+    app-history .scan-button span { display: none; }
+    app-history .summary-card { padding: 13px; gap: 9px; }
+    app-history .summary-card .summary-icon { width: 36px; height: 36px; flex-basis: 36px; }
+    app-history .summary-card span { font-size: .55rem; }
+    app-history .summary-card strong { font-size: 1.05rem; }
+    app-history .summary-card small { display: none; }
+    app-history .analytics-panel { padding: 17px 14px 12px; }
+    app-history .chart-legend { gap: 8px; font-size: .6rem; }
+    app-history .chart-wrap { height: 190px; }
+    app-history .records-section { margin: 0 -4px; padding: 17px 12px; border-radius: 20px; }
+    app-history .results-count { display: none; }
+    app-history .movement-row { grid-template-columns: auto minmax(0, 1fr); gap: 11px; padding: 12px; }
+    app-history .movement-icon { width: 38px; height: 38px; }
+    app-history .movement-title-row { align-items: flex-start; flex-direction: column; gap: 5px; }
+    app-history .movement-title-row h3 { width: 100%; font-size: .78rem; }
+    app-history .movement-value { grid-column: 2; display: flex; min-width: 0; align-items: center; justify-content: space-between; text-align: left; }
+    app-history .movement-value strong { font-size: 1rem; }
+    app-history .movement-meta { gap: 5px 9px; }
 }
 
 // safe padding for ios
@@ -53,6 +115,7 @@ ion-button {
     display: flex;
     justify-content: center;
     align-items: center;
+    min-height: 100%;
 }
 
 
@@ -84,7 +147,19 @@ ion-button {
 .auth-form {
     width: 100%;
     text-align: center;
-    padding: 20px;
+    margin: 24px;
+    padding: 34px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 28px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 24px 70px rgba(49, 46, 129, 0.13);
+    backdrop-filter: blur(18px);
+}
+
+.auth-surface {
+    --background: radial-gradient(circle at 12% 10%, rgba(103, 232, 249, 0.22), transparent 34%),
+        radial-gradient(circle at 90% 12%, rgba(129, 140, 248, 0.25), transparent 35%),
+        linear-gradient(145deg, #f8fafc 0%, #eef2ff 52%, #ecfeff 100%);
 }
 
 .product-item {
@@ -130,8 +205,77 @@ ion-button {
     }
 }
 
+@media (max-width: 480px) {
+    .auth-form {
+        margin: 14px;
+        padding: 28px 20px;
+        border-radius: 24px;
+    }
+}
+
 /* Ocultar el botón de contraseña nativo de navegadores como Microsoft Edge */
 ion-input::part(native)::-ms-reveal,
 ion-input::part(native)::-ms-clear {
     display: none;
+}
+
+/* Home móvil: cabecera operativa fuera del bundle de estilos del componente. */
+@media (max-width: 768px) {
+    app-home .main-container {
+        padding: 12px 12px 104px;
+    }
+
+    app-home .mobile-overview {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+        padding: 16px;
+        border-radius: 20px;
+        color: #fff;
+        background: linear-gradient(145deg, #134e4a, #155e75);
+        box-shadow: 0 14px 30px rgba(15, 118, 110, .2);
+    }
+
+    app-home .overview-kicker {
+        color: #a5f3fc;
+        font-size: .61rem;
+        font-weight: 850;
+        letter-spacing: 1.2px;
+        text-transform: uppercase;
+    }
+
+    app-home .mobile-overview h1 {
+        margin: 3px 0 5px;
+        font-size: 1.2rem;
+        font-weight: 850;
+    }
+
+    app-home .mobile-overview p {
+        margin: 0;
+        color: rgba(255, 255, 255, .72);
+        font-size: .68rem;
+    }
+
+    app-home .live-dot {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        margin-right: 4px;
+        border-radius: 50%;
+        background: #5eead4;
+        box-shadow: 0 0 0 4px rgba(94, 234, 212, .13);
+    }
+
+    app-home .overview-scan {
+        display: grid;
+        place-items: center;
+        width: 45px;
+        height: 45px;
+        border: 1px solid rgba(255, 255, 255, .24);
+        border-radius: 14px;
+        color: #fff;
+        background: rgba(255, 255, 255, .14);
+        font-size: 1.35rem;
+    }
 }

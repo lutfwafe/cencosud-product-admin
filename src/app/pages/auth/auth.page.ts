@@ -7,6 +7,7 @@ import { RouterModule } from '@angular/router';
 import { FirebaseService } from 'src/app/services/firebase';
 import { User } from 'src/app/models/user.model';
 import { Utils } from 'src/app/services/utils';
+import { AccessControlService } from 'src/app/services/access-control';
 
 @Component({
   selector: 'app-auth',
@@ -31,6 +32,7 @@ export class AuthPage implements OnInit {
 
   FirebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils)
+  accessControl = inject(AccessControlService);
 
   ngOnInit() { }
 
@@ -71,36 +73,52 @@ export class AuthPage implements OnInit {
 
     this.FirebaseSvc.getDocument(path).then(async (user: any) => {
       if (user) {
-        //Guardamos los datos en el equipo
-        this.utilsSvc.saveInLocalStorage('user', user);
-
-        //BIFURCACION ESTRICTA POR ROL
-        if (user.role === 'admin') {
-          //el admin va directo a su backoffice web
-          this.utilsSvc.routerLink('/main/admin-dashboard');
-        } else {
-          // El operario va directo al panel de escaneo/inventario
-          this.utilsSvc.routerLink('main/home');
-        }
-        this.form.reset();
-      } else {
-        //Si es nuevo(Registro por defecto)
-        const email = this.form.value.email;
-        const defaultName = email ? email.split('@')[0] : 'Usuario';
-
-        const newProfile = {
-          uid: uid,
-          email: email,
-          name: this.FirebaseSvc.getAuth().currentUser?.displayName || defaultName,
-          role: 'operator' //por seguridad, un usuario nuevo siempre es operario
+        const normalizedUser = {
+          ...user,
+          role: user.role === 'operator' ? 'movilizador' : user.role
         };
 
-        await this.FirebaseSvc.setDocument(path, newProfile);
-        this.utilsSvc.saveInLocalStorage('user', newProfile);
+        if (!['admin', 'backoffice', 'movilizador'].includes(normalizedUser.role)) {
+          await this.FirebaseSvc.signOut();
+          this.utilsSvc.presentToast({
+            message: 'Tu cuenta aún no tiene un rol asignado. Contacta a un administrador.',
+            duration: 3500,
+            color: 'warning',
+            position: 'middle',
+            icon: 'shield-half-outline'
+          });
+          return;
+        }
 
-        //Un usuario nuevo(operario) va al home tradicional
-        this.utilsSvc.routerLink('/main/home');
+        //Guardamos los datos en el equipo
+        this.utilsSvc.saveInLocalStorage('user', normalizedUser);
+
+        // La plataforma y el rol determinan la experiencia de entrada.
+        const destination = this.accessControl.getDefaultRoute(normalizedUser.role);
+        if (!destination) {
+          await this.FirebaseSvc.signOut();
+          this.utilsSvc.presentToast({
+            message: this.accessControl.getPlatformDeniedMessage(),
+            duration: 3500,
+            color: 'warning',
+            position: 'middle',
+            icon: 'shield-half-outline'
+          });
+          return;
+        }
+
+        this.utilsSvc.routerLink(destination);
         this.form.reset();
+      } else {
+        // Una cuenta de Authentication sin perfil no se auto-registra.
+        await this.FirebaseSvc.signOut();
+        this.utilsSvc.presentToast({
+          message: 'Tu cuenta no está habilitada. Solicita acceso a un administrador.',
+          duration: 3500,
+          color: 'warning',
+          position: 'middle',
+          icon: 'shield-half-outline'
+        });
       }
     }).catch(error => {
       console.log(error);

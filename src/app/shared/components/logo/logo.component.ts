@@ -1,8 +1,8 @@
-import { Component, OnInit } from '@angular/core';
+import { Component } from '@angular/core';
 import { IonicModule } from '@ionic/angular';
 
 import { addIcons } from 'ionicons';
-import { shieldOutline } from 'ionicons/icons';
+import { cubeOutline } from 'ionicons/icons';
 
 @Component({
   selector: 'app-logo',
@@ -13,12 +13,10 @@ import { shieldOutline } from 'ionicons/icons';
     IonicModule
   ]
 })
-export class LogoComponent implements OnInit {
+export class LogoComponent {
 
   constructor() {
-    addIcons({ shieldOutline });
+    addIcons({ cubeOutline });
   }
-
-  ngOnInit() { }
 
 }

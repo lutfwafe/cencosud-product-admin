@@ -1,8 +1,57 @@
-.shield-icon {
-    font-size: 80px;
-    margin-top: 40px;
+.brand-lockup {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    margin: 10px 0 32px;
 }
 
-h1 {
-    margin-top: 0;
+.brand-mark {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 82px;
+    height: 82px;
+    border-radius: 26px;
+    color: #fff;
+    background: linear-gradient(145deg, #4f46e5, #312e81);
+    box-shadow: 0 18px 40px rgba(49, 46, 129, 0.3);
+    transform: rotate(-4deg);
+
+    ion-icon {
+        position: relative;
+        z-index: 1;
+        font-size: 43px;
+        transform: rotate(4deg);
+    }
+}
+
+.brand-glow {
+    position: absolute;
+    inset: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 20px;
+}
+
+.brand-copy {
+    h1 {
+        margin: 0;
+        color: #111827;
+        font-size: 2.05rem;
+        font-weight: 850;
+        letter-spacing: -1.4px;
+
+        span {
+            color: #4f46e5;
+        }
+    }
+
+    p {
+        margin: 4px 0 0;
+        color: #64748b;
+        font-size: 0.7rem;
+        font-weight: 750;
+        letter-spacing: 2.4px;
+        text-transform: uppercase;
+    }
 }

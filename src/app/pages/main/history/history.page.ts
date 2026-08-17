@@ -8,12 +8,16 @@ import { SharedModule } from 'src/app/shared/shared-module';
 import { Chart } from 'chart.js/auto';
 import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
 import { addIcons } from 'ionicons';
-import { arrowDownOutline, arrowUpOutline, documentTextOutline, personCircleOutline, calendarOutline, scanOutline, searchOutline } from 'ionicons/icons';
+import { NavScrollService } from 'src/app/services/nav-scroll.service';
+import {
+  arrowDownOutline, arrowUpOutline, documentTextOutline, personCircleOutline,
+  scanOutline, searchOutline, trendingUpOutline, trendingDownOutline,
+  peopleOutline, pulseOutline, cubeOutline, locationOutline, timeOutline
+} from 'ionicons/icons';
 
 @Component({
   selector: 'app-history',
   templateUrl: './history.page.html',
-  styleUrls: ['./history.page.scss'],
   standalone: true,
   imports: [IonicModule, CommonModule, FormsModule, SharedModule]
 })
@@ -21,20 +25,57 @@ export class HistoryPage implements OnInit {
 
   firebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils);
+  private navScrollSvc = inject(NavScrollService);
+  private lastScrollTop = 0;
+  private scrollDownStartTop = 0;
 
   loading: boolean = true;
   movements: any[] = [];
   searchQuery: string = '';
+  movementFilter: 'all' | 'inbound' | 'outbound' | 'audit' = 'all';
   chartInstance: any;
 
   GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbyWD_z8xRMH2VLctObdsL7SMYHDmSnyNC1jzCnPwmXoyTCXMqbU-DuPZvxxAzPPSDeh/exec';
 
   constructor() {
-    addIcons({ arrowDownOutline, arrowUpOutline, documentTextOutline, personCircleOutline, calendarOutline, scanOutline, searchOutline });
+    addIcons({
+      arrowDownOutline, arrowUpOutline, documentTextOutline, personCircleOutline,
+      scanOutline, searchOutline, trendingUpOutline, trendingDownOutline,
+      peopleOutline, pulseOutline, cubeOutline, locationOutline, timeOutline
+    });
   }
 
   ngOnInit() { }
-  ionViewWillEnter() { this.getMovements(); }
+  ionViewWillEnter() {
+    this.resetBottomNav();
+    this.getMovements();
+  }
+
+  ionViewWillLeave() {
+    this.resetBottomNav();
+  }
+
+  onContentScroll(event: any) {
+    const scrollTop = Math.max(0, Number(event.detail?.scrollTop) || 0);
+
+    if (scrollTop <= 0) {
+      this.navScrollSvc.setNavVisible(true);
+      this.scrollDownStartTop = 0;
+    } else if (scrollTop < this.lastScrollTop) {
+      this.navScrollSvc.setNavVisible(true);
+      this.scrollDownStartTop = scrollTop;
+    } else if (scrollTop > this.lastScrollTop && scrollTop - this.scrollDownStartTop > 30) {
+      this.navScrollSvc.setNavVisible(false);
+    }
+
+    this.lastScrollTop = scrollTop;
+  }
+
+  private resetBottomNav() {
+    this.lastScrollTop = 0;
+    this.scrollDownStartTop = 0;
+    this.navScrollSvc.reset();
+  }
 
   async getMovements() {
     this.loading = true;
@@ -73,16 +114,69 @@ export class HistoryPage implements OnInit {
 
   // 1. MODIFICADO: Ahora incluye "location" para poder filtrar directo por el ID del rack
   get filteredMovements() {
-    if (!this.searchQuery.trim()) return this.movements;
     const query = this.searchQuery.toLowerCase().trim();
-    return this.movements.filter((m: any) =>
-      m.productName?.toLowerCase().includes(query) ||
-      m.sap?.toLowerCase().includes(query) ||
-      m.ean?.toLowerCase().includes(query) ||
-      String(m.dun14 || '').toLowerCase().includes(query) ||
-      m.userName?.toLowerCase().includes(query) ||
-      m.location?.toLowerCase().includes(query)
-    );
+    return this.movements.filter((m: any) => {
+      const matchesQuery = !query ||
+        m.productName?.toLowerCase().includes(query) ||
+        String(m.sap || '').toLowerCase().includes(query) ||
+        String(m.ean || '').toLowerCase().includes(query) ||
+        String(m.dun14 || '').toLowerCase().includes(query) ||
+        m.userName?.toLowerCase().includes(query) ||
+        m.location?.toLowerCase().includes(query);
+
+      const matchesType = this.movementFilter === 'all' ||
+        (this.movementFilter === 'inbound' && m.type === 'inbound') ||
+        (this.movementFilter === 'outbound' && m.type === 'outbound') ||
+        (this.movementFilter === 'audit' && this.isAuditMovement(m));
+
+      return matchesQuery && matchesType;
+    });
+  }
+
+  get inboundTotal(): number {
+    return this.filteredMovements
+      .filter(m => this.isPositiveMovement(m))
+      .reduce((total, m) => total + Number(m.amount || 0), 0);
+  }
+
+  get outboundTotal(): number {
+    return this.filteredMovements
+      .filter(m => !this.isPositiveMovement(m))
+      .reduce((total, m) => total + Number(m.amount || 0), 0);
+  }
+
+  get operatorCount(): number {
+    return new Set(this.filteredMovements.map(m => m.userName).filter(Boolean)).size;
+  }
+
+  isPositiveMovement(movement: any): boolean {
+    return movement.type === 'inbound' || movement.type === 'ajuste_positivo';
+  }
+
+  isAuditMovement(movement: any): boolean {
+    return movement.type === 'ajuste_positivo' || movement.type === 'ajuste_negativo';
+  }
+
+  movementTypeLabel(movement: any): string {
+    if (movement.type === 'ajuste_positivo') return 'Auditoría · Sobrante';
+    if (movement.type === 'ajuste_negativo') return 'Auditoría · Faltante';
+    return movement.type === 'inbound' ? 'Ingreso' : 'Egreso';
+  }
+
+  setMovementFilter(filter: 'all' | 'inbound' | 'outbound' | 'audit') {
+    this.movementFilter = filter;
+    setTimeout(() => this.generateChart());
+  }
+
+  clearSearch() {
+    this.searchQuery = '';
+    this.generateChart();
+  }
+
+  resetFilters() {
+    this.searchQuery = '';
+    this.movementFilter = 'all';
+    setTimeout(() => this.generateChart());
   }
 
   async scanToSearch() {
@@ -121,8 +215,8 @@ export class HistoryPage implements OnInit {
 
       // 2. MODIFICADO: Sumar los flujos de auditorías (ajuste_positivo y ajuste_negativo) a las barras
       movsDelDia.forEach((m: any) => {
-        if (m.type === 'inbound' || m.type === 'ajuste_positivo') sumIn += m.amount;
-        if (m.type === 'outbound' || m.type === 'ajuste_negativo') sumOut += m.amount;
+        if (this.isPositiveMovement(m)) sumIn += Number(m.amount || 0);
+        if (!this.isPositiveMovement(m)) sumOut += Number(m.amount || 0);
       });
       inData.push(sumIn); outData.push(sumOut);
     }
@@ -133,11 +227,20 @@ export class HistoryPage implements OnInit {
         labels: labels,
         datasets: [
           // 3. MODIFICADO: Ajustamos las etiquetas del gráfico para ser más descriptivos con la operación
-          { label: 'Ingresos / Ajustes (+)', data: inData, backgroundColor: '#10DC60', borderRadius: 4 },
-          { label: 'Egresos / Ajustes (-)', data: outData, backgroundColor: '#F04141', borderRadius: 4 }
+          { label: 'Ingresos', data: inData, backgroundColor: '#14b88a', borderRadius: 7, borderSkipped: false, barPercentage: .68 },
+          { label: 'Egresos', data: outData, backgroundColor: '#f05a67', borderRadius: 7, borderSkipped: false, barPercentage: .68 }
         ]
       },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { intersect: false, mode: 'index' },
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { grid: { display: false }, border: { display: false }, ticks: { color: '#7a879d', font: { size: 10 } } },
+          y: { beginAtZero: true, border: { display: false }, grid: { color: '#edf0f5' }, ticks: { color: '#8b98ad', font: { size: 10 }, precision: 0 } }
+        }
+      }
     });
   }
 }

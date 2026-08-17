@@ -1,14 +1,19 @@
-import { Component, OnInit, inject, OnDestroy } from '@angular/core';
+import { Component, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { IonicModule } from '@ionic/angular';
 import { SharedModule } from 'src/app/shared/shared-module';
-import { FirebaseService } from 'src/app/services/firebase';
 import { Utils } from 'src/app/services/utils';
 import { Product } from 'src/app/models/product.model';
-import { Subscription } from 'rxjs';
 import { addIcons } from 'ionicons';
-import { clipboardOutline, checkmarkDoneCircleOutline, layersOutline, saveOutline, scanOutline, cubeOutline } from 'ionicons/icons';
+import {
+  clipboardOutline, checkmarkDoneCircleOutline, layersOutline,
+  saveOutline, scanOutline, cubeOutline, refreshOutline, cloudOfflineOutline
+} from 'ionicons/icons';
+import { NavScrollService } from 'src/app/services/nav-scroll.service';
+import { GoogleSheetsInventoryService } from 'src/app/services/google-sheets-inventory.service';
+
+type AuditProduct = Product & { id: string };
 
 @Component({
   selector: 'app-audit',
@@ -16,156 +21,324 @@ import { clipboardOutline, checkmarkDoneCircleOutline, layersOutline, saveOutlin
   standalone: true,
   imports: [IonicModule, CommonModule, FormsModule, SharedModule]
 })
-export class AuditPage implements OnInit, OnDestroy {
-  firebaseSvc = inject(FirebaseService);
+export class AuditPage {
   utilsSvc = inject(Utils);
+  private inventorySvc = inject(GoogleSheetsInventoryService);
+  private navScrollSvc = inject(NavScrollService);
+  private lastScrollTop = 0;
+  private scrollDownStartTop = 0;
 
   GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbyWD_z8xRMH2VLctObdsL7SMYHDmSnyNC1jzCnPwmXoyTCXMqbU-DuPZvxxAzPPSDeh/exec';
 
   rackList: string[] = [];
   selectedRack: string = '';
-
-  allProducts: Product[] = [];
-  productsInRack: Product[] = [];
+  allProducts: AuditProduct[] = [];
+  productsInRack: AuditProduct[] = [];
 
   physicalCounts: { [productId: string]: number | null } = {};
   auditModes: { [productId: string]: 'units' | 'boxes' } = {};
 
   loading: boolean = false;
-  private productsSub!: Subscription;
+  isSyncing: boolean = false;
+  loadError: string = '';
+  private syncingProductIds = new Set<string>();
 
   constructor() {
-    addIcons({ clipboardOutline, checkmarkDoneCircleOutline, layersOutline, saveOutline, scanOutline, cubeOutline });
-  }
-
-  ngOnInit() {
-    this.loadSlots();
-  }
-
-  ionViewWillEnter() {
-    this.firebaseSvc.initProductsListener();
-    this.productsSub = this.firebaseSvc.products$.subscribe(res => {
-      this.allProducts = res;
-      if (this.selectedRack) this.filterByRack();
+    addIcons({
+      clipboardOutline, checkmarkDoneCircleOutline, layersOutline,
+      saveOutline, scanOutline, cubeOutline, refreshOutline, cloudOfflineOutline
     });
   }
 
-  ionViewWillLeave() {
-    if (this.productsSub) this.productsSub.unsubscribe();
+  ionViewWillEnter() {
+    this.resetBottomNav();
+    void this.loadAuditData();
   }
 
-  ngOnDestroy() { this.ionViewWillLeave(); }
+  ionViewWillLeave() {
+    this.resetBottomNav();
+  }
 
-  async loadSlots() {
+  onContentScroll(event: any) {
+    const scrollTop = Math.max(0, Number(event.detail?.scrollTop) || 0);
+
+    if (scrollTop <= 0) {
+      this.navScrollSvc.setNavVisible(true);
+      this.scrollDownStartTop = 0;
+    } else if (scrollTop < this.lastScrollTop) {
+      this.navScrollSvc.setNavVisible(true);
+      this.scrollDownStartTop = scrollTop;
+    } else if (scrollTop > this.lastScrollTop && scrollTop - this.scrollDownStartTop > 30) {
+      this.navScrollSvc.setNavVisible(false);
+    }
+
+    this.lastScrollTop = scrollTop;
+  }
+
+  async loadAuditData(): Promise<void> {
+    if (this.loading) return;
     this.loading = true;
+    this.loadError = '';
+
     try {
       const { CapacitorHttp } = await import('@capacitor/core');
-      const response = await CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getSlots` });
-      let data = response.data;
-      if (typeof data === 'string') data = JSON.parse(data);
+      const [slotsResponse, inventoryProducts] = await Promise.all([
+        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getSlots` }),
+        this.inventorySvc.loadInventory(true)
+      ]);
 
-      if (data && Array.isArray(data) && data.length > 0) {
-        this.rackList = data.map((item: any) => item.location || item.Location || item.LOCATION).filter(Boolean);
-      } else {
-        throw new Error('No data');
+      this.assertSuccessfulResponse(slotsResponse, 'ubicaciones');
+
+      const slotsData = this.parseResponseData(slotsResponse.data);
+      if (!Array.isArray(slotsData)) {
+        throw new Error('La hoja slots no devolvió una lista válida.');
       }
-    } catch (error) {
-      console.warn('Error cargando slots de Sheets. Usando fallback de seguridad.', error);
-      // Fallback de las 55 posiciones por si falla la conexión:
-      this.rackList = [
-        '1A', '1B', '1C', '2A', '2B', '2C', '3A', '3B', '3C', '4A', '4B', '4C', '5A', '5B', '5C',
-        '6A', '6B', '6C', '7A', '7B', '7C', '8A', '8B', '8C', '9A', '9B', '9C', '10A', '10B', '10C',
-        '11A', '11B', '11C', '12A', '12B', '12C', '13A', '13B', '13C', '14A', '14B', '14C', '15A',
-        '15B', '15C', '16A', '16B', '16C', '17A', '17B', '17C', '18A', '18C', '19A', '19C'
-      ];
+
+      const sheetRacks = slotsData
+        .map(item => this.readSheetValue(item, ['location', 'ubicacion', 'rack']))
+        .map(value => this.normalizeLocation(value))
+        .filter(Boolean);
+      this.rackList = Array.from(new Set(sheetRacks))
+        .sort((a, b) => a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' }));
+
+      this.allProducts = inventoryProducts
+        .filter(product => Boolean(this.normalizeSap(product.sap)) && Boolean(this.normalizeLocation(product.location)))
+        .map((product, index) => ({
+          ...product,
+          id: product.id || `sheet:${this.normalizeSap(product.sap)}:${this.normalizeLocation(product.location)}:${index}`
+        }));
+
+      if (this.rackList.length === 0) {
+        throw new Error('La hoja slots no contiene ubicaciones.');
+      }
+      if (this.selectedRack && !this.rackList.includes(this.normalizeLocation(this.selectedRack))) {
+        this.selectedRack = '';
+      }
+      this.filterByRack();
+    } catch (error: any) {
+      console.error('No se pudo cargar Auditoría desde Google Sheets', error);
+      this.rackList = [];
+      this.allProducts = [];
+      this.productsInRack = [];
+      this.loadError = error?.message || 'No se pudo leer Google Sheets.';
+      this.utilsSvc.presentToast({
+        message: this.loadError,
+        color: 'danger', duration: 4500, position: 'middle'
+      });
     } finally {
       this.loading = false;
     }
   }
 
   filterByRack() {
-    if (!this.selectedRack) return;
-    const searchRack = this.selectedRack.toLowerCase().trim();
-    this.productsInRack = this.allProducts.filter(p =>
-      p.location && p.location.toLowerCase().trim() === searchRack
-    );
+    if (!this.selectedRack) {
+      this.productsInRack = [];
+      return;
+    }
 
-    this.productsInRack.forEach(p => {
-      if (this.physicalCounts[p.id!] === undefined) {
-        this.physicalCounts[p.id!] = null;
-        this.auditModes[p.id!] = 'units';
+    const searchRack = this.normalizeLocation(this.selectedRack);
+    this.productsInRack = this.allProducts
+      .filter(product => this.normalizeLocation(product.location) === searchRack)
+      .sort((a, b) =>
+        (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' }) ||
+        String(a.sap || '').localeCompare(String(b.sap || ''), 'es', { numeric: true })
+      );
+
+    this.productsInRack.forEach(product => {
+      if (this.physicalCounts[product.id] === undefined) {
+        this.physicalCounts[product.id] = null;
+        this.auditModes[product.id] = 'units';
       }
     });
   }
 
-  getEquivalentUnits(product: Product): number | null {
-    const count = this.physicalCounts[product.id!];
-
-    // 🟢 CAMBIO AQUÍ: Forzamos la comprobación de string vacío con (count as any) para evitar el error estricto de TS
+  getEquivalentUnits(product: AuditProduct): number | null {
+    const count = this.physicalCounts[product.id];
     if (count === null || count === undefined || (count as any) === '') return null;
 
-    if (this.auditModes[product.id!] === 'boxes') {
-      return count * (product.unitsPerBox || 1);
-    }
-    return count;
+    const numericCount = Number(count);
+    if (!Number.isFinite(numericCount) || numericCount < 0) return null;
+    return this.auditModes[product.id] === 'boxes'
+      ? numericCount * this.getUnitsPerBox(product)
+      : numericCount;
   }
 
-  async confirmAudit(product: Product) {
+  isProductSyncing(product: AuditProduct): boolean {
+    return this.syncingProductIds.has(product.id);
+  }
+
+  trackByProduct(_index: number, product: AuditProduct): string {
+    return product.id;
+  }
+
+  async confirmAudit(product: AuditProduct) {
+    if (this.syncingProductIds.has(product.id)) return;
+
     const finalPhysCount = this.getEquivalentUnits(product);
     if (finalPhysCount === null || finalPhysCount < 0) {
-      this.utilsSvc.presentToast({ message: 'Ingresa una cantidad física válida', color: 'warning', duration: 2000, position: 'middle' });
+      this.utilsSvc.presentToast({
+        message: 'Ingresa una cantidad física válida',
+        color: 'warning', duration: 2000, position: 'middle'
+      });
       return;
     }
 
     const currentStock = Number(product.stock || 0);
     const diff = finalPhysCount - currentStock;
-
     if (diff === 0) {
-      this.utilsSvc.presentToast({ message: '✅ Stock cuadrado. Sin diferencias.', color: 'success', duration: 2000, position: 'middle' });
-      this.physicalCounts[product.id!] = null;
+      this.utilsSvc.presentToast({
+        message: '✅ Stock cuadrado. Sin diferencias.',
+        color: 'success', duration: 2000, position: 'middle'
+      });
+      this.physicalCounts[product.id] = null;
       return;
     }
 
     const isPositive = diff > 0;
-    const type = isPositive ? 'ajuste_positivo' : 'ajuste_negativo';
     const amount = Math.abs(diff);
-
-    const loading = await this.utilsSvc.loading();
-    await loading.present();
-
     const user = this.utilsSvc.getFromLocalStorage('user');
     const movement = {
       date: Date.now(),
-      type: type,
+      type: isPositive ? 'ajuste_positivo' : 'ajuste_negativo',
       productName: product.name,
       sap: product.sap,
       ean: product.ean || '-',
       dun14: product.dun14 || '-',
-      amount: amount,
-      operatorMode: this.auditModes[product.id!],
+      amount,
+      operatorMode: this.auditModes[product.id],
       newStock: finalPhysCount,
       userName: user?.name || user?.email || 'Auditor',
-      location: product.location || '-'
+      location: product.location || '-',
+      source: 'audit-google-sheets'
     };
 
+    this.setProductSyncing(product.id, true);
     try {
-      await this.firebaseSvc.updateDocument(`products/${product.id}`, { stock: finalPhysCount });
-      await this.firebaseSvc.addDocument('movements', movement);
+      await this.inventorySvc.postMovement(movement);
 
-      const { CapacitorHttp } = await import('@capacitor/core');
-      CapacitorHttp.post({
-        url: this.GOOGLE_URL,
-        headers: { 'Content-Type': 'application/json' },
-        data: movement
-      }).catch(err => console.error(err));
-
-      this.utilsSvc.presentToast({ message: `Ajuste guardado: ${isPositive ? '+' : '-'}${amount} unidades.`, color: isPositive ? 'success' : 'warning', duration: 2500, position: 'middle' });
-      this.physicalCounts[product.id!] = null;
-
+      this.applyLocalStock(product.id, finalPhysCount);
+      this.physicalCounts[product.id] = null;
+      this.utilsSvc.presentToast({
+        message: `Ajuste guardado en Google Sheets: ${isPositive ? '+' : '-'}${amount} unidades.`,
+        color: isPositive ? 'success' : 'warning', duration: 2500, position: 'middle'
+      });
     } catch (error: any) {
-      this.utilsSvc.presentToast({ message: error.message, color: 'danger', duration: 3000, position: 'middle' });
+      this.utilsSvc.presentToast({
+        message: error?.message || 'No se pudo guardar el ajuste en Google Sheets.',
+        color: 'danger', duration: 3500, position: 'middle'
+      });
     } finally {
-      loading.dismiss();
+      this.setProductSyncing(product.id, false);
     }
+  }
+
+  private mapSheetProduct(item: any, index: number, unitsPerBoxBySap: Map<string, number>): AuditProduct | null {
+    const sap = this.normalizeSap(this.readSheetValue(item, ['sap', 'articulo', 'codigoSap', 'codigo_sap']));
+    const location = this.normalizeLocation(this.readSheetValue(item, ['location', 'ubicacion', 'rack']));
+    if (!sap || !location) return null;
+
+    const sheetUnitsPerBox = this.toPositiveNumber(this.readSheetValue(item, [
+      'unitsPerBox', 'units_per_box', 'unidadesPorCaja', 'unidades_por_caja', 'factorCaja'
+    ]), 0);
+    const unitsPerBox = unitsPerBoxBySap.get(sap) || sheetUnitsPerBox || 1;
+    const stock = this.toNumber(this.readSheetValue(item, ['stock', 'existencia', 'cantidad']), 0);
+    const name = String(this.readSheetValue(item, [
+      'name', 'nombre', 'productName', 'producto', 'descripcion', 'textoBreve'
+    ]) || `SAP ${sap}`).trim();
+
+    return {
+      id: `sheet:${sap}:${location}:${index}`,
+      name,
+      sap,
+      ean: this.normalizeBarcode(this.readSheetValue(item, ['ean', 'EAN'])),
+      dun14: this.normalizeBarcode(this.readSheetValue(item, ['dun14', 'dun_14', 'DUN14'])),
+      location,
+      stock,
+      unitsPerBox,
+      category: String(this.readSheetValue(item, ['category', 'categoria']) || '')
+    };
+  }
+
+  private readSheetValue(item: any, aliases: string[]): any {
+    if (typeof item === 'string' || typeof item === 'number') return item;
+    if (!item || typeof item !== 'object') return '';
+
+    const normalizedAliases = new Set(aliases.map(alias => this.normalizeHeader(alias)));
+    const matchingKey = Object.keys(item).find(key => normalizedAliases.has(this.normalizeHeader(key)));
+    return matchingKey ? item[matchingKey] : '';
+  }
+
+  private normalizeHeader(value: unknown): string {
+    return String(value ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toLowerCase();
+  }
+
+  private normalizeLocation(value: unknown): string {
+    return String(value ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  }
+
+  private normalizeSap(value: unknown): string {
+    const raw = String(value ?? '').trim().toUpperCase();
+    return raw.replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
+  }
+
+  private normalizeBarcode(value: unknown): string {
+    const raw = String(value ?? '').trim();
+    if (!raw) return '-';
+    return raw.replace(/\.0+$/, '').replace(/\s+/g, '');
+  }
+
+  private toNumber(value: unknown, fallback: number): number {
+    const normalized = typeof value === 'string' ? value.replace(',', '.').trim() : value;
+    const numericValue = Number(normalized);
+    return Number.isFinite(numericValue) ? numericValue : fallback;
+  }
+
+  private toPositiveNumber(value: unknown, fallback: number): number {
+    const numericValue = this.toNumber(value, fallback);
+    return numericValue > 0 ? numericValue : fallback;
+  }
+
+  private getUnitsPerBox(product: AuditProduct): number {
+    return this.toPositiveNumber(product.unitsPerBox, 1);
+  }
+
+  private setProductSyncing(productId: string, syncing: boolean) {
+    if (syncing) this.syncingProductIds.add(productId);
+    else this.syncingProductIds.delete(productId);
+    this.isSyncing = this.syncingProductIds.size > 0;
+  }
+
+  private applyLocalStock(productId: string, stock: number) {
+    this.allProducts = this.allProducts.map(product =>
+      product.id === productId ? { ...product, stock } : product
+    );
+    this.filterByRack();
+  }
+
+  private parseResponseData(data: any): any {
+    if (typeof data !== 'string') return data;
+    const trimmedData = data.trim();
+    if (!trimmedData) return null;
+    try {
+      return JSON.parse(trimmedData);
+    } catch {
+      return data;
+    }
+  }
+
+  private assertSuccessfulResponse(response: any, resourceName: string): void {
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`Google Sheets no pudo entregar ${resourceName} (HTTP ${response.status}).`);
+    }
+  }
+
+  private resetBottomNav() {
+    this.lastScrollTop = 0;
+    this.scrollDownStartTop = 0;
+    this.navScrollSvc.reset();
   }
 }

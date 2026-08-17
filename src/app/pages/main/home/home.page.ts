@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, inject, OnInit, OnDestroy } from '@angular/core';
+import { Component, inject, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { IonicModule } from '@ionic/angular';
 import { FirebaseService } from 'src/app/services/firebase';
@@ -9,7 +9,6 @@ import { SharedModule } from 'src/app/shared/shared-module';
 import { Product } from 'src/app/models/product.model';
 import { User } from 'src/app/models/user.model';
 import { addIcons } from 'ionicons';
-import { Subscription } from 'rxjs';
 import {
   add, createOutline, trashOutline, cubeOutline, alertCircleOutline,
   documentTextOutline, barcodeOutline, locationOutline, listOutline, searchOutline, scanOutline
@@ -18,6 +17,8 @@ import { Chart } from 'chart.js/auto';
 
 import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
 import { ManageStockComponent } from 'src/app/shared/components/manage-stock/manage-stock.component';
+import { NavScrollService } from 'src/app/services/nav-scroll.service';
+import { GoogleSheetsInventoryService } from 'src/app/services/google-sheets-inventory.service';
 
 @Component({
   selector: 'app-home',
@@ -26,10 +27,14 @@ import { ManageStockComponent } from 'src/app/shared/components/manage-stock/man
   standalone: true,
   imports: [IonicModule, CommonModule, FormsModule, SharedModule]
 })
-export class HomePage implements OnInit, OnDestroy {
+export class HomePage implements OnInit {
 
   firebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils);
+  private inventorySvc = inject(GoogleSheetsInventoryService);
+  private navScrollSvc = inject(NavScrollService);
+  private lastScrollTop = 0;
+  private scrollDownStartTop = 0;
 
   products: Product[] = [];
   filteredProducts: Product[] = [];
@@ -39,10 +44,6 @@ export class HomePage implements OnInit, OnDestroy {
   selectedCategory: string = 'todos';
   chartInstance: any;
   rackChartInstance: any;
-
-  GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbyWD_z8xRMH2VLctObdsL7SMYHDmSnyNC1jzCnPwmXoyTCXMqbU-DuPZvxxAzPPSDeh/exec';
-
-  private productsSub!: Subscription;
 
   constructor() {
     addIcons({
@@ -56,45 +57,12 @@ export class HomePage implements OnInit, OnDestroy {
   }
 
   ionViewWillEnter() {
-    this.firebaseSvc.initProductsListener();
-    this.loadingProducts = true;
-    this.productsSub = this.firebaseSvc.products$.subscribe({
-      // 🟢 CAMBIA ESTA LÍNEA AGREGANDO EL "async"
-      next: async (updatedInventory) => {
-        this.products = updatedInventory;
-
-        // 🟢 AGREGA ESTE BLOQUE EXACTAMENTE AQUÍ DEBAJO:
-        try {
-          const { CapacitorHttp } = await import('@capacitor/core');
-          const response = await CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getInventory` });
-          const excelData = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
-
-          // Cruzamos los productos de Firebase con la columna Categoría del Excel usando el SAP
-          this.products.forEach(p => {
-            const match = excelData.find((item: any) => String(item.sap).trim() === String(p.sap).trim());
-            if (match) {
-              p.category = match.category ? String(match.category).toLowerCase().trim() : 'seco';
-            }
-          });
-        } catch (e) {
-          console.error('Error al consultar categorías desde Excel', e);
-        }
-        // 🟢 HASTA AQUÍ
-
-        this.applyFilter();
-        this.loadingProducts = false;
-      },
-      error: (err) => {
-        console.error(err);
-        this.loadingProducts = false;
-      }
-    });
+    this.resetBottomNav();
+    void this.loadProductsFromSheets(true);
   }
 
   ionViewWillLeave() {
-    if (this.productsSub) {
-      this.productsSub.unsubscribe();
-    }
+    this.resetBottomNav();
     if (this.chartInstance) {
       this.chartInstance.destroy();
     }
@@ -103,8 +71,46 @@ export class HomePage implements OnInit, OnDestroy {
     }
   }
 
-  ngOnDestroy() {
-    if (this.productsSub) this.productsSub.unsubscribe();
+  onContentScroll(event: any) {
+    const scrollTop = Math.max(0, Number(event.detail?.scrollTop) || 0);
+
+    if (scrollTop <= 0) {
+      this.navScrollSvc.setNavVisible(true);
+      this.scrollDownStartTop = 0;
+    } else if (scrollTop < this.lastScrollTop) {
+      this.navScrollSvc.setNavVisible(true);
+      this.scrollDownStartTop = scrollTop;
+    } else if (scrollTop > this.lastScrollTop && scrollTop - this.scrollDownStartTop > 30) {
+      this.navScrollSvc.setNavVisible(false);
+    }
+
+    this.lastScrollTop = scrollTop;
+  }
+
+  private resetBottomNav() {
+    this.lastScrollTop = 0;
+    this.scrollDownStartTop = 0;
+    this.navScrollSvc.reset();
+  }
+
+  private async loadProductsFromSheets(forceRefresh: boolean): Promise<void> {
+    this.loadingProducts = true;
+    try {
+      this.products = await this.inventorySvc.loadInventory(forceRefresh);
+      this.applyFilter();
+    } catch (error) {
+      console.error('Error al cargar el inventario desde Google Sheets', error);
+      this.products = [];
+      this.applyFilter();
+      this.utilsSvc.presentToast({
+        message: 'No se pudo cargar el stock actualizado de Google Sheets. Intenta nuevamente.',
+        duration: 3500,
+        color: 'danger',
+        position: 'middle'
+      });
+    } finally {
+      this.loadingProducts = false;
+    }
   }
 
   user(): User {
@@ -302,10 +308,12 @@ export class HomePage implements OnInit, OnDestroy {
     }
   }
 
-  doRefresh(event: any) {
-    setTimeout(() => {
+  async doRefresh(event: any) {
+    try {
+      await this.loadProductsFromSheets(true);
+    } finally {
       event.target.complete();
-    }, 500);
+    }
   }
 
   signOut() {
@@ -316,12 +324,20 @@ export class HomePage implements OnInit, OnDestroy {
     return this.products.reduce((sum, product) => sum + Number(product.stock || 0), 0);
   }
 
+  get isMovilizador(): boolean {
+    const user = this.utilsSvc.getFromLocalStorage('user') as User | null;
+    return user?.role === 'movilizador';
+  }
+
   async addUpdateProduct(product?: Product) {
-    await this.utilsSvc.presentModal({
+    if (!this.canManageProducts()) return;
+
+    const result = await this.utilsSvc.presentModal({
       component: AddUpdateProductComponent,
       cssClass: 'add-update-modal',
       componentProps: { product, products: this.products }
     });
+    if (result?.success) await this.loadProductsFromSheets(true);
   }
 
   async openManageStock() {
@@ -333,6 +349,8 @@ export class HomePage implements OnInit, OnDestroy {
   }
 
   confirmDeleteProduct(product: Product) {
+    if (!this.canManageProducts()) return;
+
     this.utilsSvc.presentToast({
       message: `¿Eliminar "${product.name}"?`,
       duration: 4000,
@@ -346,6 +364,8 @@ export class HomePage implements OnInit, OnDestroy {
   }
 
   async deleteProduct(product: Product) {
+    if (!this.canManageProducts()) return;
+
     const path = `products/${product.id}`;
     const loading = await this.utilsSvc.loading();
     await loading.present();
@@ -355,5 +375,18 @@ export class HomePage implements OnInit, OnDestroy {
     }).finally(() => {
       loading.dismiss();
     });
+  }
+
+  private canManageProducts(): boolean {
+    if (!this.isMovilizador) return true;
+
+    this.utilsSvc.presentToast({
+      message: 'Tu perfil permite consultar el inventario, pero no administrar productos.',
+      duration: 3000,
+      color: 'warning',
+      position: 'middle',
+      icon: 'shield-half-outline'
+    });
+    return false;
   }
 }

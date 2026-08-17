@@ -2,11 +2,13 @@ import { NgModule } from '@angular/core';
 import { Routes, RouterModule } from '@angular/router';
 import { MainPage } from './main.page';
 import { AdminGuard } from 'src/app/guards/admin-guard';
+import { AppGuard } from 'src/app/guards/app-guard';
 
 const routes: Routes = [
   {
     path: '',
     component: MainPage,
+    canActivateChild: [AppGuard],
     // Con las páginas dentro de 'children', obligamos a Angular a mostrarlas DENTRO del menú lateral
     children: [
       {
@@ -41,10 +43,6 @@ const routes: Routes = [
     path: 'admin-dashboard',
     loadChildren: () => import('./admin-dashboard/admin-dashboard.module').then(m => m.AdminDashboardPageModule),
     canActivate: [AdminGuard]
-  },
-  {
-    path: 'pedidos',
-    loadChildren: () => import('./pedidos/pedidos.module').then(m => m.PedidosPageModule)
   }
 
 ];

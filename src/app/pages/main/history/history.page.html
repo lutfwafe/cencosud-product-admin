@@ -1,94 +1,149 @@
-<app-header title="Auditoría de Movimientos"></app-header>
+<app-header title="Historial de movimientos"></app-header>
 
-<ion-content class="bg-light">
-  <div class="main-container ion-padding">
-
-    <div *ngIf="loading" class="center-content py-5">
-      <ion-spinner name="crescent" color="primary"></ion-spinner>
-      <p class="text-muted ion-margin-top">Sincronizando Historial Base...</p>
-    </div>
-
-    <div *ngIf="!loading">
-
-      <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 20px;">
-        <ion-searchbar [(ngModel)]="searchQuery" (ionInput)="generateChart()"
-          placeholder="Buscar SAP, EAN o Operario..." animated="true" mode="ios" style="padding: 0; flex: 1;">
-        </ion-searchbar>
-        <ion-button (click)="scanToSearch()" fill="solid" color="primary" mode="ios"
-          style="height: 44px; margin: 0; --border-radius: 10px;">
-          <ion-icon slot="icon-only" name="scan-outline"></ion-icon>
-        </ion-button>
+<ion-content class="history-content" [scrollEvents]="true" (ionScroll)="onContentScroll($event)">
+  <main class="history-shell">
+    <section *ngIf="loading" class="loading-state">
+      <div class="loading-mark">
+        <ion-spinner name="crescent"></ion-spinner>
       </div>
+      <h2>Actualizando movimientos</h2>
+      <p>Estamos sincronizando la actividad más reciente.</p>
+    </section>
 
-      <ion-card mode="ios" class="chart-card">
-        <ion-card-header>
-          <ion-card-title style="font-size: 1.1rem; font-weight: bold;">
-            {{ searchQuery ? 'Flujo de Búsqueda' : 'Flujo General (Últ. 7 Días)' }}
-          </ion-card-title>
-        </ion-card-header>
-        <ion-card-content>
-          <canvas id="historyChart" style="height: 250px; width: 100%;"></canvas>
-        </ion-card-content>
-      </ion-card>
+    <ng-container *ngIf="!loading">
+      <section class="history-intro">
+        <div>
+          <span class="eyebrow">TRAZABILIDAD DE INVENTARIO</span>
+          <h1>Actividad reciente</h1>
+          <p>Revisa ingresos, egresos y ajustes de auditoría en un solo lugar.</p>
+        </div>
+        <div class="sync-status">
+          <span></span>
+          Datos actualizados
+        </div>
+      </section>
 
-      <div
-        style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; padding: 0 5px;">
-        <h3 style="font-weight: bold; margin: 0; color: var(--ion-color-dark);">
-          {{ searchQuery ? 'Resultados de Búsqueda' : 'Todos los Registros' }}
-        </h3>
-      </div>
+      <section class="search-panel">
+        <div class="search-box">
+          <ion-icon name="search-outline"></ion-icon>
+          <input [(ngModel)]="searchQuery" (input)="generateChart()"
+            placeholder="Buscar por SAP, EAN, ubicación u operario" aria-label="Buscar movimientos">
+          <button *ngIf="searchQuery" type="button" class="clear-search" (click)="clearSearch()" aria-label="Limpiar búsqueda">
+            ×
+          </button>
+        </div>
+        <button type="button" class="scan-button" (click)="scanToSearch()" aria-label="Escanear código">
+          <ion-icon name="scan-outline"></ion-icon>
+          <span>Escanear</span>
+        </button>
+      </section>
 
-      <div class="center-content py-5" *ngIf="filteredMovements.length === 0">
-        <ion-icon name="document-text-outline" style="font-size: 4rem; color: var(--ion-color-medium);"></ion-icon>
-        <p class="text-muted">No se encontraron movimientos registrados.</p>
-      </div>
+      <section class="summary-grid" aria-label="Resumen de movimientos">
+        <article class="summary-card total-card">
+          <div class="summary-icon"><ion-icon name="pulse-outline"></ion-icon></div>
+          <div>
+            <span>Movimientos</span>
+            <strong>{{ filteredMovements.length }}</strong>
+            <small>en la selección actual</small>
+          </div>
+        </article>
+        <article class="summary-card income-card">
+          <div class="summary-icon"><ion-icon name="trending-up-outline"></ion-icon></div>
+          <div>
+            <span>Unidades ingresadas</span>
+            <strong>+{{ inboundTotal | number }}</strong>
+            <small>ingresos y sobrantes</small>
+          </div>
+        </article>
+        <article class="summary-card outcome-card">
+          <div class="summary-icon"><ion-icon name="trending-down-outline"></ion-icon></div>
+          <div>
+            <span>Unidades egresadas</span>
+            <strong>-{{ outboundTotal | number }}</strong>
+            <small>egresos y faltantes</small>
+          </div>
+        </article>
+        <article class="summary-card operator-card">
+          <div class="summary-icon"><ion-icon name="people-outline"></ion-icon></div>
+          <div>
+            <span>Operarios</span>
+            <strong>{{ operatorCount }}</strong>
+            <small>con actividad registrada</small>
+          </div>
+        </article>
+      </section>
 
-      <ion-list *ngIf="filteredMovements.length > 0" lines="none" style="background: transparent;">
-        <ion-card *ngFor="let m of filteredMovements" class="movement-card" mode="ios">
-          <ion-item>
-            <div slot="start" class="icon-wrapper"
-              [ngClass]="m.type === 'inbound' || m.type === 'ajuste_positivo' ? 'inbound-bg' : 'outbound-bg'">
-              <ion-icon
-                [name]="m.type === 'inbound' || m.type === 'ajuste_positivo' ? 'arrow-down-outline' : 'arrow-up-outline'"
-                [color]="m.type === 'inbound' || m.type === 'ajuste_positivo' ? 'success' : 'danger'"></ion-icon>
+      <section class="analytics-panel">
+        <div class="panel-heading">
+          <div>
+            <span class="panel-kicker">BALANCE DE UNIDADES</span>
+            <h2>{{ searchQuery ? 'Flujo de la búsqueda' : 'Últimos 7 días' }}</h2>
+          </div>
+          <div class="chart-legend" aria-hidden="true">
+            <span><i class="income-dot"></i>Ingresos</span>
+            <span><i class="outcome-dot"></i>Egresos</span>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="historyChart"></canvas>
+        </div>
+      </section>
+
+      <section class="records-section">
+        <div class="records-heading">
+          <div>
+            <span class="panel-kicker">REGISTRO OPERATIVO</span>
+            <h2>{{ searchQuery ? 'Resultados encontrados' : 'Todos los movimientos' }}</h2>
+          </div>
+          <span class="results-count">{{ filteredMovements.length }} registros</span>
+        </div>
+
+        <div class="filter-row" role="group" aria-label="Filtrar movimientos por tipo">
+          <button type="button" [class.active]="movementFilter === 'all'" (click)="setMovementFilter('all')">Todos</button>
+          <button type="button" [class.active]="movementFilter === 'inbound'" (click)="setMovementFilter('inbound')">Ingresos</button>
+          <button type="button" [class.active]="movementFilter === 'outbound'" (click)="setMovementFilter('outbound')">Egresos</button>
+          <button type="button" [class.active]="movementFilter === 'audit'" (click)="setMovementFilter('audit')">Auditorías</button>
+        </div>
+
+        <div class="empty-state" *ngIf="filteredMovements.length === 0">
+          <div class="empty-icon"><ion-icon name="document-text-outline"></ion-icon></div>
+          <h3>No encontramos movimientos</h3>
+          <p>Prueba con otro término o cambia el filtro seleccionado.</p>
+          <button *ngIf="searchQuery || movementFilter !== 'all'" type="button" (click)="resetFilters()">Limpiar filtros</button>
+        </div>
+
+        <div class="movement-list" *ngIf="filteredMovements.length > 0">
+          <article *ngFor="let m of filteredMovements" class="movement-row"
+            [class.is-inbound]="isPositiveMovement(m)" [class.is-outbound]="!isPositiveMovement(m)">
+            <div class="movement-icon">
+              <ion-icon [name]="isPositiveMovement(m) ? 'arrow-down-outline' : 'arrow-up-outline'"></ion-icon>
             </div>
 
-            <ion-label>
-              <h2 style="font-weight: 700; font-size: 1rem; color: var(--ion-color-dark); white-space: normal;">
-                {{ m.productName }}
-              </h2>
-
-              <ion-chip *ngIf="m.type === 'ajuste_positivo' || m.type === 'ajuste_negativo'"
-                [color]="m.type === 'ajuste_positivo' ? 'success' : 'danger'"
-                style="font-size: 0.65rem; height: 18px; padding: 0 6px; margin: 4px 0 2px 0; font-weight: bold; font-family: monospace;">
-                AUDITORÍA ({{ m.type === 'ajuste_positivo' ? 'SOBRANTE' : 'FALTANTE' }})
-              </ion-chip>
-
-              <p style="font-size: 0.8rem; margin-top: 4px; color: var(--ion-color-dark);">
-                SAP: <strong>{{ m.sap }}</strong> <span *ngIf="m.location">| Ubic: <strong>{{ m.location | uppercase
-                    }}</strong></span>
-              </p>
-              <p style="font-size: 0.8rem; margin-top: 2px;">
-                <ion-icon name="person-circle-outline" style="vertical-align: middle;"></ion-icon> {{ m.userName }}
-              </p>
-              <p style="font-size: 0.75rem; color: var(--ion-color-medium); margin-top: 2px;">
-                <ion-icon name="calendar-outline" style="vertical-align: middle;"></ion-icon> {{ m.date | date:'dd/MM/yy
-                HH:mm' }}
-              </p>
-            </ion-label>
-
-            <div slot="end" class="ion-text-right">
-              <strong [ngClass]="m.type === 'inbound' || m.type === 'ajuste_positivo' ? 'text-success' : 'text-danger'"
-                style="font-size: 1.3rem;">
-                {{ m.type === 'inbound' || m.type === 'ajuste_positivo' ? '+' : '-' }}{{ m.amount }}
-              </strong>
-              <div style="font-size: 0.75rem; color: var(--ion-color-medium); margin-top: 5px; font-weight: bold;">
-                En Rack: {{ m.newStock }}
+            <div class="movement-main">
+              <div class="movement-title-row">
+                <h3>{{ m.productName || 'Producto sin nombre' }}</h3>
+                <span class="movement-type" [class.audit-type]="isAuditMovement(m)">
+                  {{ movementTypeLabel(m) }}
+                </span>
+              </div>
+              <div class="movement-identifiers">
+                <span><b>SAP</b> {{ m.sap || '—' }}</span>
+                <span *ngIf="m.ean"><b>EAN</b> {{ m.ean }}</span>
+              </div>
+              <div class="movement-meta">
+                <span *ngIf="m.location"><ion-icon name="location-outline"></ion-icon>{{ m.location | uppercase }}</span>
+                <span><ion-icon name="person-circle-outline"></ion-icon>{{ m.userName || 'Operario' }}</span>
+                <span><ion-icon name="time-outline"></ion-icon>{{ m.date | date:'dd MMM, HH:mm' }}</span>
               </div>
             </div>
-          </ion-item>
-        </ion-card>
-      </ion-list>
-    </div>
-  </div>
+
+            <div class="movement-value">
+              <strong>{{ isPositiveMovement(m) ? '+' : '-' }}{{ m.amount | number }}</strong>
+              <span><ion-icon name="cube-outline"></ion-icon>Stock final {{ m.newStock | number }}</span>
+            </div>
+          </article>
+        </div>
+      </section>
+    </ng-container>
+  </main>
 </ion-content>

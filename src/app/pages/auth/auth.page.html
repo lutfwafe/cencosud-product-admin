@@ -1,5 +1,5 @@
 <app-header title="Login"></app-header>
-<ion-content>
+<ion-content class="auth-surface">
 
     <div class="d-flex-center">
         <form [formGroup]="form" class="auth-form" (ngSubmit)="submit()" (keypress.enter)="submit()">
@@ -29,10 +29,7 @@
                 <ion-icon slot="end" name="log-in-outline"></ion-icon>
             </ion-button>
 
-            <ion-button class="ion-margin-top" routerLink="sign-up" expand="block" mode="ios" fill="outline">
-                Crear cuenta
-                <ion-icon slot="end" name="person-add-outline"></ion-icon>
-            </ion-button>
+            <p class="ion-text-center ion-margin-top">Las cuentas son administradas desde el Backoffice.</p>
 
         </form>
 

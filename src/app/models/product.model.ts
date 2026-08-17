@@ -1,7 +1,7 @@
 export interface Product {
     id?: string;
     name: string;
-    sap: string;        // Artículo SAP (Código Cencosud)
+    sap: string;        // Artículo SAP (código interno DarkStore)
     ean: string;        // Código de barra de la unidad
     dun14?: string;     // Código de barra de la caja / bulto (Opcional)
     location: string;   // Ubicación física (Ej: RACK-A01, MOD-05)

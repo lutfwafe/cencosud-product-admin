@@ -1,6 +1,6 @@
 <app-header title="Inicio"></app-header>
 
-<ion-content [fullscreen]="true">
+<ion-content [fullscreen]="true" [scrollEvents]="true" (ionScroll)="onContentScroll($event)">
 
   <ion-refresher slot="fixed" (ionRefresh)="doRefresh($event)">
     <ion-refresher-content></ion-refresher-content>
@@ -8,22 +8,42 @@
 
   <div class="main-container">
 
+    <section class="mobile-overview" *ngIf="!loadingProducts">
+      <div class="overview-copy">
+        <span class="overview-kicker">Centro de distribución</span>
+        <h1>Operación Maipú</h1>
+        <p><span class="live-dot"></span> Inventario sincronizado</p>
+      </div>
+      <button type="button" class="overview-scan" (click)="scanToSearch()" aria-label="Escanear SKU">
+        <ion-icon name="scan-outline"></ion-icon>
+      </button>
+    </section>
+
+    <div class="inventory-search" *ngIf="!loadingProducts && products.length > 0">
+      <ion-searchbar [(ngModel)]="searchQuery" (ionInput)="onSearch()" (ionClear)="onSearch()"
+        placeholder="Buscar producto, SAP o EAN" debounce="200" animated="false" mode="ios">
+      </ion-searchbar>
+      <ion-button (click)="scanToSearch()" fill="solid" color="primary" mode="ios" aria-label="Escanear código">
+        <ion-icon slot="icon-only" name="scan-outline"></ion-icon>
+      </ion-button>
+    </div>
+
     <ion-segment *ngIf="!loadingProducts && products.length > 0" [(ngModel)]="selectedCategory"
-      (ionChange)="applyFilter()" mode="ios" style="margin-bottom: 15px; background: #f1f5f9;">
+      (ionChange)="applyFilter()" mode="ios" class="category-strip" scrollable="true">
       <ion-segment-button value="todos">
-        <ion-label style="font-weight: bold;">todos</ion-label>
+        <ion-label>Todos</ion-label>
       </ion-segment-button>
       <ion-segment-button value="seco">
-        <ion-label style="font-weight: bold;">Seco</ion-label>
+        <ion-label>Seco</ion-label>
       </ion-segment-button>
       <ion-segment-button value="nonfood">
-        <ion-label style="font-weight: bold;">Non-Food</ion-label>
+        <ion-label>Non-Food</ion-label>
       </ion-segment-button>
       <ion-segment-button value="congelado">
-        <ion-label style="font-weight: bold;">Congelado</ion-label>
+        <ion-label>Congelado</ion-label>
       </ion-segment-button>
       <ion-segment-button value="refrigerado">
-        <ion-label style="font-weight: bold;">Refrigerado</ion-label>
+        <ion-label>Refrigerado</ion-label>
       </ion-segment-button>
     </ion-segment>
 
@@ -54,7 +74,7 @@
       </ion-card>
     </div>
 
-    <ion-card *ngIf="!loadingProducts && products.length > 0" mode="ios"
+    <ion-card *ngIf="!loadingProducts && products.length > 0" mode="ios" class="analytics-card"
       style="border-radius: 20px; margin: 0 0 25px 0; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.03); background: white; border: 1px solid #f1f5f9;">
       <ion-card-header style="padding: 20px 20px 15px 20px; border-bottom: 1px dashed #f1f5f9;">
         <ion-card-title
@@ -101,19 +121,6 @@
       </ion-card-content>
     </ion-card>
 
-    <div *ngIf="!loadingProducts && products.length > 0"
-      style="display: flex; align-items: center; gap: 8px; margin-bottom: 15px;">
-      <ion-searchbar [(ngModel)]="searchQuery" (ionInput)="onSearch()" (ionClear)="onSearch()"
-        placeholder="Buscar por Nombre o SAP..." debounce="200" animated="false" mode="ios"
-        style="padding: 0; flex: 1;">
-      </ion-searchbar>
-      <ion-button (click)="scanToSearch()" fill="solid" color="primary" mode="ios"
-        style="height: 44px; margin: 0; --border-radius: 10px;">
-        <ion-icon slot="icon-only" name="scan-outline"></ion-icon>
-      </ion-button>
-    </div>
-
-
     <div class="center-content py-5" *ngIf="loadingProducts">
       <ion-spinner name="crescent" color="primary"></ion-spinner>
       <p class="text-muted ion-margin-top">Cargando inventario...</p>
@@ -125,7 +132,8 @@
       </div>
       <h2>No hay productos</h2>
       <p>Aún no has registrado ningún artículo SAP. ¡Presiona el botón para iniciar la carga!</p>
-      <ion-button (click)="addUpdateProduct()" mode="ios" fill="solid" color="primary" class="ion-margin-top">
+      <ion-button *ngIf="!isMovilizador" (click)="addUpdateProduct()" mode="ios" fill="solid" color="primary"
+        class="ion-margin-top">
         Crear tu primer producto
         <ion-icon slot="end" name="add"></ion-icon>
       </ion-button>
@@ -140,66 +148,63 @@
 
     <div class="products-container" *ngIf="!loadingProducts && filteredProducts.length > 0">
 
+      <div class="section-heading">
+        <div>
+          <span>Inventario</span>
+          <h2>Productos disponibles</h2>
+        </div>
+        <strong>{{ filteredProducts.length }} SKU</strong>
+      </div>
+
       <ion-grid>
         <ion-row>
           <ion-col size="12" size-sm="6" size-md="4" size-lg="3" *ngFor="let product of filteredProducts">
 
             <ion-card class="product-card">
-
-              <ion-card-header class="ion-padding-horizontal" style="padding-top: 18px;">
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
-                  <ion-card-title class="product-title"
-                    style="font-size: 1.1rem; font-weight: bold; color: var(--ion-color-dark); flex: 1;">
-                    {{ product.name }}
-                  </ion-card-title>
-
-                  <ion-chip
-                    [color]="product.category === 'congelado' ? 'danger' : (product.category === 'refri' ? 'success' : (product.category === 'nonfood' ? 'tertiary' : 'medium'))"
-                    style="font-size: 0.65rem; margin: 0; height: 20px; font-weight: bold; text-transform: uppercase; padding: 0 6px;">
-                    {{ product.category || 'seco' }}
-                  </ion-chip>
+              <ion-card-content>
+                <div class="product-card-top">
+                  <div class="sku-mark">
+                    <ion-icon name="barcode-outline"></ion-icon>
+                  </div>
+                  <div class="product-summary">
+                    <div class="product-heading-row">
+                      <ion-card-title class="product-title">{{ product.name }}</ion-card-title>
+                      <span class="category-badge" [attr.data-category]="product.category || 'seco'">
+                        {{ product.category || 'seco' }}
+                      </span>
+                    </div>
+                    <div class="product-codes">
+                      <span>SAP <strong>{{ product.sap }}</strong></span>
+                      <span>EAN {{ product.ean }}</span>
+                    </div>
+                  </div>
                 </div>
-              </ion-card-header>
 
-              <ion-card-content class="ion-padding-horizontal pb-3">
-
-                <div class="product-details"
-                  style="display: block; border-bottom: 1px solid #f1f5f9; padding-bottom: 10px; font-size: 0.85rem; line-height: 1.5;">
-                  <div>SAP: <strong style="color: var(--ion-color-dark);">{{ product.sap }}</strong></div>
-                  <div>EAN: <span class="text-muted">{{ product.ean }}</span></div>
-                  <div *ngIf="product.dun14">DUN14: <span class="text-muted">{{ product.dun14 }}</span></div>
-
-                  <div
-                    style="margin-top: 6px; color: var(--ion-color-primary); font-weight: bold; display: flex; align-items: center; gap: 4px;">
+                <div class="product-metrics">
+                  <div class="location-pill">
                     <ion-icon name="location-outline"></ion-icon>
-                    Ubicación: {{ product.location }}
+                    <span>{{ product.location }}</span>
                   </div>
-
-                  <div class="d-flex justify-content-between"
-                    style="margin-top: 8px; padding-top: 6px; border-top: 1px dashed #e2e8f0; font-size: 0.8rem;">
-                    <div> Stock Total: <strong style="color: #059669; font-size: 0.9rem;">{{ product.stock }}
-                        unds</strong></div>
-                    <div> Empaque: <strong>{{ product.unitsPerBox || 1 }} U/Caja</strong></div>
+                  <div class="stock-metric">
+                    <small>Stock</small>
+                    <strong>{{ product.stock }} <span>unds</span></strong>
                   </div>
-                  <div style="margin-top: 4px; font-size: 0.78rem; color: #64748b;">
-                    📦 Cajas Disp: <strong>{{ (product.stock / (product.unitsPerBox || 1)) | number:'1.0-1' }}
-                      cjs</strong>
+                  <div class="boxes-metric">
+                    <small>Cajas</small>
+                    <strong>{{ (product.stock / (product.unitsPerBox || 1)) | number:'1.0-1' }}</strong>
                   </div>
                 </div>
 
-                <div class="product-actions d-flex justify-content-between ion-margin-top">
-                  <ion-button (click)="addUpdateProduct(product)" fill="clear" size="small" color="primary"
-                    class="action-btn">
-                    <ion-icon slot="start" name="create-outline"></ion-icon>
+                <div class="product-actions" *ngIf="!isMovilizador">
+                  <button type="button" (click)="addUpdateProduct(product)">
+                    <ion-icon name="create-outline"></ion-icon>
                     Editar
-                  </ion-button>
-                  <ion-button (click)="confirmDeleteProduct(product)" fill="clear" size="small" color="danger"
-                    class="action-btn">
-                    <ion-icon slot="start" name="trash-outline"></ion-icon>
+                  </button>
+                  <button type="button" class="danger-action" (click)="confirmDeleteProduct(product)">
+                    <ion-icon name="trash-outline"></ion-icon>
                     Eliminar
-                  </ion-button>
+                  </button>
                 </div>
-
               </ion-card-content>
             </ion-card>
 
@@ -212,7 +217,7 @@
 
   </div>
 
-  <ion-fab vertical="bottom" horizontal="end" slot="fixed" *ngIf="!loadingProducts">
+  <ion-fab vertical="bottom" horizontal="end" slot="fixed" *ngIf="!loadingProducts && !isMovilizador">
     <ion-fab-button (click)="addUpdateProduct()" mode="ios">
       <ion-icon name="add"></ion-icon>
     </ion-fab-button>

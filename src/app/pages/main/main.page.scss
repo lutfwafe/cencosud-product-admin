@@ -1,0 +1,119 @@
+.brand-toolbar {
+    --background: linear-gradient(145deg, #312e81 0%, #4338ca 58%, #0891b2 125%);
+    --min-height: 118px;
+    color: #fff;
+}
+
+.menu-brand {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 24px 20px 18px;
+}
+
+.menu-brand-mark {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 15px;
+    background: rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    backdrop-filter: blur(10px);
+
+    ion-icon {
+        font-size: 26px;
+    }
+}
+
+.menu-brand-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+
+    strong {
+        font-size: 1.36rem;
+        font-weight: 850;
+        letter-spacing: -0.6px;
+
+        span {
+            color: #67e8f9;
+        }
+    }
+
+    small {
+        margin-top: 3px;
+        color: rgba(255, 255, 255, 0.78);
+        font-size: 0.72rem;
+        font-weight: 650;
+        letter-spacing: 0.55px;
+        text-transform: uppercase;
+    }
+}
+
+.mobile-bottom-nav {
+    display: none;
+    transform: translateY(0);
+    opacity: 1;
+    pointer-events: auto;
+    transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s ease;
+    will-change: transform, opacity;
+
+    &.nav-hidden {
+        transform: translateY(calc(100% + 30px));
+        opacity: 0;
+        pointer-events: none;
+    }
+}
+
+@media (max-width: 768px) {
+    .mobile-bottom-nav {
+        position: fixed;
+        z-index: 1000;
+        right: 12px;
+        bottom: calc(10px + env(safe-area-inset-bottom));
+        left: 12px;
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        min-height: 68px;
+        padding: 7px;
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        border-radius: 23px;
+        background: rgba(255, 255, 255, 0.94);
+        box-shadow: 0 18px 44px rgba(15, 23, 42, 0.2);
+        backdrop-filter: blur(18px);
+
+        a,
+        button {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            min-width: 0;
+            border: 0;
+            border-radius: 17px;
+            color: #64748b;
+            background: transparent;
+            text-decoration: none;
+            transition: 180ms ease;
+
+            ion-icon {
+                font-size: 1.25rem;
+            }
+
+            span {
+                font-size: 0.64rem;
+                font-weight: 750;
+            }
+
+            &.active {
+                color: #fff;
+                background: linear-gradient(145deg, #4f46e5, #312e81);
+                box-shadow: 0 8px 18px rgba(79, 70, 229, 0.28);
+            }
+        }
+    }
+}

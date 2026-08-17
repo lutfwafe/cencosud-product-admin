@@ -1,421 +1,357 @@
 <ion-content class="dashboard-bg">
-  <div class="dashboard-wrapper">
-    <!-- Header del Dashboard -->
-    <div class="dash-header">
-      <div>
-        <h1 class="title">Panel Administrativo</h1>
-        <p class="subtitle">Control de Darkstore & Gestión de Pedidos SAP</p>
-      </div>
-      <div class="search-profile">
-        <div class="search-bar">
-          <ion-icon name="search-outline"></ion-icon>
-          <input type="text" placeholder="Buscar SKU o SAP...">
-        </div>
-        <div class="profile-avatar">
-          <span>A</span>
-        </div>
-      </div>
-    </div>
+  <ion-progress-bar *ngIf="isSyncing" type="indeterminate" color="primary"
+    style="height: 3px; position: sticky; top: 0; z-index: 100;"></ion-progress-bar>
 
-    <div class="dash-grid">
-      <!-- Columna Principal (Izquierda) -->
-      <div class="main-column">
+  <main class="dashboard-wrapper">
+    <header class="control-hero">
+      <div class="hero-topline">
+        <div class="dashboard-brand">
+          <div class="dashboard-brand-mark"><ion-icon name="cube"></ion-icon></div>
+          <div>
+            <span class="brand-eyebrow">DARKSTORE OPERATIONS</span>
+            <h1>Centro de control</h1>
+            <p>Inventario, preparación de pedidos y trazabilidad operativa.</p>
+          </div>
+        </div>
+        <div class="system-status"><i></i><span>Operación conectada</span></div>
+      </div>
 
-        <!-- Fila Superior: Gráfico + KPIs -->
-        <div class="top-cards">
-          <div class="glass-card chart-card">
-            <div class="card-header">
-              <h3>Flujo Operativo</h3>
-              <select class="custom-select">
-                <option>Últimos 7 días</option>
-                <option>Últimos 30 días</option>
+      <nav class="dashboard-nav" aria-label="Secciones del panel administrativo">
+        <button type="button" [class.active]="activeSection === 'overview'" (click)="switchSection('overview')">
+          <ion-icon name="grid-outline"></ion-icon><span>Resumen</span>
+        </button>
+        <button type="button" [class.active]="activeSection === 'orders'" (click)="switchSection('orders')">
+          <ion-icon name="file-tray-full-outline"></ion-icon><span>Pedidos y rolls</span>
+          <b *ngIf="pendingOrdersCount > 0">{{ pendingOrdersCount }}</b>
+        </button>
+        <button type="button" [class.active]="activeSection === 'inventory'" (click)="switchSection('inventory')">
+          <ion-icon name="layers-outline"></ion-icon><span>Inventario</span>
+          <b *ngIf="lowStockItems > 0" class="alert-count">{{ lowStockItems }}</b>
+        </button>
+        <button *ngIf="isAdmin" type="button" [class.active]="activeSection === 'users'"
+          (click)="switchSection('users')">
+          <ion-icon name="people-outline"></ion-icon><span>Usuarios</span>
+          <b *ngIf="users.length > 0">{{ users.length }}</b>
+        </button>
+      </nav>
+    </header>
+
+    <section *ngIf="activeSection === 'overview'" class="dashboard-section panel-enter">
+      <div class="section-heading">
+        <div><span>VISIÓN GENERAL</span><h2>Estado de la operación</h2></div>
+        <p>Información actualizada en tiempo real</p>
+      </div>
+
+      <div class="metrics-grid">
+        <article class="metric-card metric-primary">
+          <div class="metric-icon"><ion-icon name="layers-outline"></ion-icon></div>
+          <div><span>Unidades disponibles</span><strong>{{ totalStock | number }}</strong><small>stock total en racks</small></div>
+        </article>
+        <article class="metric-card metric-info">
+          <div class="metric-icon"><ion-icon name="cube"></ion-icon></div>
+          <div><span>SKU activos</span><strong>{{ products.length | number }}</strong><small>productos registrados</small></div>
+        </article>
+        <article class="metric-card" [class.metric-danger]="lowStockItems > 0" [class.metric-success]="lowStockItems === 0">
+          <div class="metric-icon"><ion-icon [name]="lowStockItems > 0 ? 'warning' : 'checkmark-circle-outline'"></ion-icon></div>
+          <div><span>Riesgo de quiebre</span><strong>{{ lowStockItems }}</strong><small>SKU con 10 unidades o menos</small></div>
+        </article>
+        <article class="metric-card metric-orders">
+          <div class="metric-icon"><ion-icon name="file-tray-full-outline"></ion-icon></div>
+          <div><span>Pickeos pendientes</span><strong>{{ pendingOrdersCount }}</strong><small>posiciones por preparar</small></div>
+        </article>
+      </div>
+
+      <div class="overview-grid">
+        <article class="panel-card flow-card">
+          <div class="card-heading">
+            <div><span class="card-kicker">MUESTRA RECIENTE · HASTA 250 REGISTROS</span><h3>Flujo de actividad reciente</h3></div>
+            <div class="flow-legend"><span><i class="in-dot"></i>Recepción</span><span><i class="out-dot"></i>Picking</span></div>
+          </div>
+          <div class="chart-container"><canvas id="adminChart"></canvas></div>
+        </article>
+
+        <article class="panel-card insights-card">
+          <div class="card-heading"><div><span class="card-kicker">SEÑALES OPERATIVAS</span><h3>Lo más relevante</h3></div></div>
+          <div class="insight-row">
+            <div class="insight-icon operator-icon"><ion-icon name="person"></ion-icon></div>
+            <div><span>Mayor actividad</span><strong>{{ topOperator }}</strong><small>operario con más movimientos</small></div>
+          </div>
+          <div class="insight-row">
+            <div class="insight-icon product-icon"><ion-icon name="trending-up"></ion-icon></div>
+            <div><span>Mayor salida</span><strong>{{ topProduct }}</strong><small>producto más despachado</small></div>
+          </div>
+          <button type="button" class="insight-action" (click)="switchSection('orders')">
+            Gestionar pedidos <ion-icon name="arrow-forward-outline"></ion-icon>
+          </button>
+        </article>
+      </div>
+
+      <article class="panel-card activity-card">
+        <div class="card-heading">
+          <div><span class="card-kicker">ACTIVIDAD RECIENTE</span><h3>Últimos movimientos</h3></div>
+          <a routerLink="/main/history">Ver historial completo <ion-icon name="arrow-forward-outline"></ion-icon></a>
+        </div>
+        <div class="activity-grid" *ngIf="recentMovements.length > 0">
+          <div class="activity-item" *ngFor="let m of recentMovements" [class.activity-out]="!isPositiveMovement(m)">
+            <div class="activity-icon"><ion-icon [name]="isPositiveMovement(m) ? 'arrow-down' : 'arrow-up'"></ion-icon></div>
+            <div class="activity-data">
+              <strong>{{ isPositiveMovement(m) ? '+' : '-' }}{{ m.amount | number }} {{ m.operatorMode === 'boxes' ? 'cajas' : 'unidades' }}</strong>
+              <span>SAP {{ m.sap || '—' }}</span>
+            </div>
+            <time>{{ m.date | date:'dd MMM, HH:mm' }}</time>
+          </div>
+        </div>
+        <div class="empty-compact" *ngIf="recentMovements.length === 0">Aún no existen movimientos recientes.</div>
+      </article>
+    </section>
+
+    <section *ngIf="activeSection === 'orders'" class="dashboard-section panel-enter">
+      <div class="section-heading section-heading-actions">
+        <div><span>PREPARACIÓN Y DESPACHO</span><h2>Pedidos y rolls</h2></div>
+        <button type="button" class="secondary-action" (click)="fetchOrdersAndLocalesFromDrive()" [disabled]="loadingOrders">
+          <ion-icon name="sync-outline" [class.spinning]="loadingOrders"></ion-icon>Actualizar desde Drive
+        </button>
+      </div>
+
+      <article class="upload-callout" [class.expanded]="showUploadPanel">
+        <button type="button" class="upload-summary" (click)="showUploadPanel = !showUploadPanel">
+          <div class="upload-icon"><ion-icon name="cloud-upload-outline"></ion-icon></div>
+          <div><span>CARGA MASIVA</span><strong>Importar pedidos desde SAP</strong><small>Pega un reporte plano para agregar posiciones a la cola.</small></div>
+          <ion-icon class="summary-arrow" [name]="showUploadPanel ? 'chevron-up-outline' : 'chevron-down-outline'"></ion-icon>
+        </button>
+        <div class="upload-body" *ngIf="showUploadPanel">
+          <textarea [(ngModel)]="rawSapText" rows="5" placeholder="Pega aquí el informe extraído desde SAP o Excel..."></textarea>
+          <div class="upload-footer"><span>La carga se agregará sin eliminar pedidos anteriores.</span>
+            <button type="button" class="primary-action" (click)="parseAndUploadOrders()" [disabled]="!rawSapText || uploading">
+              <ion-icon name="cloud-upload-outline"></ion-icon>{{ uploading ? 'Procesando…' : 'Cargar pedidos' }}
+            </button>
+          </div>
+        </div>
+      </article>
+
+      <article class="panel-card orders-console">
+        <div class="card-heading">
+          <div><span class="card-kicker">CONSOLA DE PICKEO</span><h3>{{ selectedLocalGroup ? selectedLocalGroup.nombreProveedor : 'Locales con pedidos pendientes' }}</h3></div>
+          <span class="drive-chip"><i></i>Drive sincronizado</span>
+        </div>
+
+        <div class="loading-panel" *ngIf="loadingOrders"><ion-spinner name="crescent"></ion-spinner><strong>Sincronizando pedidos</strong><span>Consultando posiciones y rolls en Drive.</span></div>
+
+        <ng-container *ngIf="!loadingOrders && !selectedLocalGroup">
+          <div class="empty-panel" *ngIf="localesGroup.length === 0"><ion-icon name="checkmark-circle-outline"></ion-icon><h3>Todo al día</h3><p>No hay pedidos pendientes cargados en Drive.</p></div>
+          <div class="local-grid" *ngIf="localesGroup.length > 0">
+            <button type="button" class="local-card" *ngFor="let local of localesGroup" (click)="selectLocal(local)">
+              <div class="local-card-top"><div class="local-icon"><ion-icon name="storefront-outline"></ion-icon></div><span>{{ getPendingItemsCount(local.items) }} pendientes</span></div>
+              <h4>{{ local.nombreProveedor }}</h4><p>Código proveedor {{ local.proveedor }}</p>
+              <div class="destination"><span>Destino</span><strong>{{ local.nombreCe }}</strong><small>{{ local.ce }}</small></div>
+              <div class="local-progress"><i [style.width.%]="getOrderProgress(local.items)"></i></div>
+              <footer><span>{{ local.items.length - getPendingItemsCount(local.items) }} de {{ local.items.length }} preparados</span><ion-icon name="arrow-forward-outline"></ion-icon></footer>
+            </button>
+          </div>
+        </ng-container>
+
+        <ng-container *ngIf="!loadingOrders && selectedLocalGroup">
+          <div class="local-detail-head">
+            <button type="button" class="back-action" (click)="selectedLocalGroup = null"><ion-icon name="arrow-back-outline"></ion-icon>Todos los locales</button>
+            <div><strong>{{ selectedLocalGroup.nombreCe }}</strong><span>Destino {{ selectedLocalGroup.ce }} · Proveedor {{ selectedLocalGroup.proveedor }}</span></div>
+          </div>
+          <div class="order-tabs">
+            <button type="button" [class.active]="activeTabOrders === 'pendientes'" (click)="activeTabOrders = 'pendientes'">Pendientes <b>{{ getPendingItemsCount(selectedLocalGroup.items) }}</b></button>
+            <button type="button" [class.active]="activeTabOrders === 'rolls'" (click)="activeTabOrders = 'rolls'">Contenido de rolls <b>{{ activeRollsList.length }}</b></button>
+          </div>
+
+          <div *ngIf="activeTabOrders === 'pendientes'" class="tab-panel panel-enter">
+            <div class="empty-panel compact" *ngIf="getPendingItemsCount(selectedLocalGroup.items) === 0"><ion-icon name="checkmark-circle-outline"></ion-icon><h3>Pedido completado</h3><p>Todos los productos fueron asignados a sus rolls.</p></div>
+            <article class="pick-item" *ngFor="let item of getPendingItems(selectedLocalGroup.items)">
+              <div class="pick-product"><span>ARTÍCULO SAP {{ item.articulo }}</span><h4>{{ item.textoBreve }}</h4><p>OC/Documento {{ item.docCompra }}</p></div>
+              <div class="requested"><span>Solicitado</span><strong>{{ item.ctdReparto }} {{ item.ump }}</strong></div>
+              <div class="pick-controls">
+                <label><span>Roll destino</span><select [(ngModel)]="selectedRolls[item.rowIndex]" (change)="onRollSelectChange(item.rowIndex, $event)"><option *ngFor="let rName of activeRollsList" [value]="rName" [disabled]="isRollClosed(rName) || isRollClosing(rName)">{{ rName }} · {{ getRollStatusLabel(rName) }}</option><option value="NEW_ROLL">+ Crear nuevo roll</option></select></label>
+                <label><span>Cantidad enviada</span><input type="number" [(ngModel)]="pickedAmounts[item.rowIndex]" [max]="item.ctdReparto" min="1"></label>
+                <button type="button" class="confirm-action" [disabled]="loadingRollStatuses || isRollClosed(selectedRolls[item.rowIndex] || 'Roll 1') || isRollClosing(selectedRolls[item.rowIndex] || 'Roll 1')" (click)="confirmPickItem(item)"><ion-icon name="checkmark-circle-outline"></ion-icon>Confirmar pickeo</button>
+              </div>
+            </article>
+          </div>
+
+          <div *ngIf="activeTabOrders === 'rolls'" class="tab-panel panel-enter">
+            <div class="empty-panel compact" *ngIf="activeRollsList.length === 0"><ion-icon name="cube"></ion-icon><p>Aún no existe mercadería asignada a rolls.</p></div>
+            <ng-container *ngIf="activeRollsList.length > 0">
+              <div class="roll-selector"><span>Seleccionar roll</span><button type="button" *ngFor="let rName of activeRollsList" [class.active]="selectedRollToInspect === rName" [class.closed]="isRollClosed(rName)" (click)="selectedRollToInspect = rName">{{ rName }} <b>{{ getRollItemsCount(rName) }}</b><small>{{ getRollStatusLabel(rName) }}</small></button></div>
+              <div class="roll-detail" *ngIf="selectedRollToInspect">
+                <div class="roll-detail-head"><div><span>ROLL SELECCIONADO</span><h4>{{ selectedRollToInspect }} <small class="roll-status" [class.closed]="isRollClosed(selectedRollToInspect)" [class.closing]="isRollClosing(selectedRollToInspect)" [class.correction]="requiresRollUnitCorrection(selectedRollToInspect)">{{ getRollStatusLabel(selectedRollToInspect) }}</small></h4><p>{{ getRollItemsCount(selectedRollToInspect) }} SKU · Picking: {{ getRollPickedSummary(selectedRollToInspect) }}</p></div><div><button type="button" (click)="copyRollSaps()"><ion-icon name="copy-outline"></ion-icon>Copiar SAP</button><button type="button" (click)="copyRollDocs()"><ion-icon name="document-text-outline"></ion-icon>Copiar OC</button></div></div>
+                <button type="button" class="close-roll-action" [disabled]="loadingRollStatuses || isSyncing || (isRollClosed(selectedRollToInspect) && !requiresRollUnitCorrection(selectedRollToInspect)) || isRollClosing(selectedRollToInspect) || getRollItemsCount(selectedRollToInspect) === 0" (click)="confirmCloseRoll(selectedRollToInspect)"><ion-icon name="checkmark-circle-outline"></ion-icon>{{ requiresRollUnitCorrection(selectedRollToInspect) ? 'Corregir descuento según unidad de medida' : (isRollClosed(selectedRollToInspect) ? 'Picking cerrado' : (isRollClosing(selectedRollToInspect) ? 'Cerrando picking…' : 'Cerrar picking y ajustar inventario')) }}</button>
+                <div class="roll-items">
+                  <article *ngFor="let item of getItemsInRoll(selectedRollToInspect)">
+                    <div class="roll-item-copy">
+                      <strong>{{ item.textoBreve }}</strong>
+                      <span>SAP {{ item.articulo }} · OC {{ item.docCompra }}</span>
+                    </div>
+
+                    <div class="roll-item-quantity">
+                      <strong>{{ item.ctdEntr }} {{ item.ump }}</strong>
+                      <span>de {{ item.ctdReparto }} solicitadas</span>
+                    </div>
+
+                    <div class="roll-item-editor"
+                      *ngIf="!isRollClosed(selectedRollToInspect) && !isRollClosing(selectedRollToInspect)">
+                      <button type="button" aria-label="Restar una unidad"
+                        [disabled]="isPickItemUpdating(item) || getEditedPickedAmount(item) <= 1"
+                        (click)="adjustEditedPickedAmount(item, -1)">−</button>
+                      <input type="number" inputmode="numeric" min="1" [max]="item.ctdReparto"
+                        [ngModel]="getEditedPickedAmount(item)"
+                        (ngModelChange)="setEditedPickedAmount(item, $event)"
+                        [disabled]="isPickItemUpdating(item)"
+                        aria-label="Cantidad pickeada">
+                      <b>{{ item.ump || 'UN' }}</b>
+                      <button type="button" aria-label="Sumar una unidad"
+                        [disabled]="isPickItemUpdating(item) || getEditedPickedAmount(item) >= item.ctdReparto"
+                        (click)="adjustEditedPickedAmount(item, 1)">+</button>
+                      <button type="button" class="save-pick-change"
+                        [disabled]="isPickItemUpdating(item) || !hasEditedPickedAmount(item)"
+                        (click)="updatePickedItem(item)">
+                        {{ isPickItemUpdating(item) ? 'Guardando…' : 'Guardar' }}
+                      </button>
+                      <button type="button" class="unpick-action" [disabled]="isPickItemUpdating(item)"
+                        (click)="confirmUnpickItem(item)">Despickear</button>
+                    </div>
+                  </article>
+                </div>
+              </div>
+            </ng-container>
+          </div>
+        </ng-container>
+      </article>
+    </section>
+
+    <section *ngIf="activeSection === 'inventory'" class="dashboard-section panel-enter">
+      <div class="section-heading section-heading-actions">
+        <div><span>CONTROL DE EXISTENCIAS</span><h2>Inventario disponible</h2></div>
+        <button type="button" class="export-action" (click)="exportCSV()" [disabled]="products.length === 0"><ion-icon name="download-outline"></ion-icon>Exportar CSV</button>
+      </div>
+      <div class="inventory-toolbar">
+        <div class="inventory-search"><ion-icon name="search-outline"></ion-icon><input [(ngModel)]="inventorySearch" placeholder="Buscar por producto, SAP, EAN o ubicación"><button *ngIf="inventorySearch" type="button" (click)="inventorySearch = ''">×</button></div>
+        <div class="inventory-result"><strong>{{ filteredProducts.length }}</strong><span>SKU visibles</span></div>
+        <div class="inventory-result alert-result"><strong>{{ lowStockItems }}</strong><span>en riesgo</span></div>
+      </div>
+      <article class="panel-card inventory-panel">
+        <div class="table-responsive">
+          <table class="inventory-table">
+            <thead><tr><th>Artículo SAP</th><th>Producto</th><th>Ubicación</th><th>Stock</th><th>Empaque</th><th>Equiv. cajas</th></tr></thead>
+            <tbody>
+              <tr *ngFor="let p of filteredProducts">
+                <td><strong>{{ p.sap }}</strong></td>
+                <td><div class="prod-name">{{ p.name }}</div><div class="prod-ean">EAN {{ p.ean }} <span *ngIf="p.dun14">· DUN14 {{ p.dun14 }}</span></div></td>
+                <td><span class="badge-loc">{{ p.location || 'Sin ubicación' }}</span></td>
+                <td><span class="stock-badge" [class.low]="p.stock <= 10">{{ p.stock | number }} unds</span></td>
+                <td>{{ p.unitsPerBox || 1 }} U/Caja</td>
+                <td><strong>{{ (p.stock / (p.unitsPerBox || 1)) | number:'1.0-1' }} cjs</strong></td>
+              </tr>
+              <tr *ngIf="filteredProducts.length === 0"><td colspan="6"><div class="table-empty"><ion-icon name="search-outline"></ion-icon><strong>Sin resultados</strong><span>Prueba con otro término de búsqueda.</span></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section *ngIf="activeSection === 'users' && isAdmin" class="dashboard-section panel-enter">
+      <div class="section-heading section-heading-actions">
+        <div><span>CONTROL DE ACCESO</span><h2>Usuarios y roles</h2></div>
+        <button type="button" class="secondary-action" (click)="loadUsers()" [disabled]="loadingUsers">
+          <ion-icon name="sync-outline" [class.spinning]="loadingUsers"></ion-icon>Actualizar usuarios
+        </button>
+      </div>
+
+      <div class="users-layout">
+        <article class="panel-card user-create-card">
+          <div class="card-heading">
+            <div><span class="card-kicker">NUEVA CUENTA</span><h3>Crear usuario</h3></div>
+            <div class="user-card-icon"><ion-icon name="person-add-outline"></ion-icon></div>
+          </div>
+          <p class="user-card-copy">La cuenta se crea en Firebase Authentication y queda vinculada a su perfil y rol.</p>
+
+          <form class="user-form" (ngSubmit)="createUser()">
+            <label>
+              <span>Nombre</span>
+              <input name="newUserName" [(ngModel)]="newUser.name" autocomplete="name" required
+                placeholder="Nombre y apellido">
+            </label>
+            <label>
+              <span>Correo</span>
+              <input name="newUserEmail" [(ngModel)]="newUser.email" type="email" autocomplete="email" required
+                placeholder="usuario@empresa.cl">
+            </label>
+            <label>
+              <span>Contraseña inicial</span>
+              <input name="newUserPassword" [(ngModel)]="newUser.password" type="password"
+                autocomplete="new-password" minlength="6" required placeholder="Mínimo 6 caracteres">
+            </label>
+            <label>
+              <span>Rol inicial</span>
+              <select name="newUserRole" [(ngModel)]="newUser.role" required>
+                <option value="movilizador">Movilizador</option>
+                <option value="backoffice">Backoffice</option>
+                <option value="admin">Administrador</option>
               </select>
-            </div>
-            <div class="chart-container">
-              <canvas id="adminChart"></canvas>
-            </div>
-          </div>
-          <div class="kpi-column">
-            <div class="glass-card kpi-card purple-gradient">
-              <ion-icon name="cube"></ion-icon>
-              <h4>Stock Total</h4>
-              <h2>{{ totalStock }} Unds</h2>
-            </div>
-            <div class="glass-card kpi-card pink-gradient">
-              <ion-icon name="warning"></ion-icon>
-              <h4>Riesgo Quiebre (<= 10)</h4>
-                  <h2>{{ lowStockItems }} SKU</h2>
-            </div>
-          </div>
-        </div>
+            </label>
+            <button type="submit" class="primary-action user-submit" [disabled]="creatingUser">
+              <ion-spinner *ngIf="creatingUser" name="crescent"></ion-spinner>
+              <ion-icon *ngIf="!creatingUser" name="person-add-outline"></ion-icon>
+              {{ creatingUser ? 'Creando usuario…' : 'Crear usuario' }}
+            </button>
+          </form>
+        </article>
 
-        <!-- =================================================================== -->
-        <!-- MÓDULO 1: CARGA MASIVA DE PEDIDOS A GOOGLE DRIVE                    -->
-        <!-- =================================================================== -->
-        <div class="glass-card upload-card" style="margin-top: 25px;">
-          <div class="card-header"
-            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-            <div>
-              <h3 style="margin: 0; font-size: 1.2rem; font-weight: 700; color: #2d3748;">1. Carga Masiva de Pedidos /
-                Repartos (SAP)</h3>
-              <p style="margin: 3px 0 0; font-size: 0.85rem; color: #718096;">Pega el reporte extraído de SAP para
-                agregarlo a la cola de pedidos en Drive</p>
-            </div>
-            <span
-              style="background: rgba(16, 185, 129, 0.1); color: #059669; font-size: 0.75rem; font-weight: bold; padding: 4px 10px; border-radius: 8px;">
-              Drive Sync
-            </span>
-          </div>
-          <div style="display: flex; flex-direction: column; gap: 12px;">
-            <textarea [(ngModel)]="rawSapText" rows="4"
-              placeholder="Pega aquí el informe plano extraído de SAP o Excel..."
-              style="width: 100%; border: 1px solid #cbd5e1; border-radius: 12px; padding: 12px; font-family: monospace; font-size: 0.8rem; background: #f8fafc; outline: none; resize: vertical;">
-            </textarea>
-            <div style="display: flex; justify-content: flex-end; align-items: center;">
-              <ion-button (click)="parseAndUploadOrders()" color="primary" mode="ios"
-                [disabled]="!rawSapText || uploading" style="font-weight: bold;">
-                <ion-icon name="cloud-upload-outline" slot="start"></ion-icon>
-                {{ uploading ? 'Procesando y Subiendo...' : 'Cargar Pedidos a Google Drive' }}
-              </ion-button>
-            </div>
-          </div>
-        </div>
-
-        <!-- =================================================================== -->
-        <!-- MÓDULO 2: CONSOLA DE GESTIÓN DE PEDIDOS Y PICKEYO POR ROLL (WEB)    -->
-        <!-- =================================================================== -->
-        <div class="glass-card orders-web-card" style="margin-top: 25px; padding: 25px;">
-          <div class="card-header"
-            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-            <div>
-              <h3 style="margin: 0; font-size: 1.25rem; font-weight: 800; color: #1e293b;">2. Consola de Pickeo por Roll
-                & Integración SAP</h3>
-              <p style="margin: 3px 0 0; font-size: 0.85rem; color: #64748b;">Selecciona el local para gestionar la
-                mercadería por Roll y copiar datos directo a SAP</p>
-            </div>
-            <ion-button (click)="fetchOrdersAndLocalesFromDrive()" fill="outline" color="primary" size="small"
-              mode="ios">
-              <ion-icon name="sync-outline" slot="start"></ion-icon>
-              Actualizar Pedidos
-            </ion-button>
+        <article class="panel-card users-panel">
+          <div class="card-heading users-heading">
+            <div><span class="card-kicker">DIRECTORIO</span><h3>Usuarios registrados</h3></div>
+            <span class="users-count">{{ users.length }} perfiles</span>
           </div>
 
-          <!-- Estado de Carga -->
-          <div *ngIf="loadingOrders" class="ion-text-center ion-padding" style="padding: 40px 0;">
-            <ion-spinner name="crescent" color="primary"></ion-spinner>
-            <p class="text-muted" style="margin-top: 10px;">Sincronizando pedidos y Rolls desde Drive...</p>
+          <div class="loading-panel compact-user-loading" *ngIf="loadingUsers">
+            <ion-spinner name="crescent"></ion-spinner>
+            <strong>Cargando usuarios</strong>
           </div>
 
-          <!-- SUB-VISTA A: SELECCIÓN DE LOCAL / ORIGEN -->
-          <div *ngIf="!loadingOrders && !selectedLocalGroup">
-            <div *ngIf="localesGroup.length === 0" class="ion-text-center ion-padding" style="padding: 30px 0;">
-              <ion-icon name="cube-outline" style="font-size: 50px; color: #94a3b8;"></ion-icon>
-              <p class="text-muted">No hay pedidos pendientes cargados en Drive.</p>
-            </div>
-
-            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 15px;">
-              <div *ngFor="let local of localesGroup" (click)="selectLocal(local)"
-                style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 16px; padding: 18px; cursor: pointer; transition: all 0.2s ease;"
-                onmouseover="this.style.borderColor='#3b82f6'; this.style.transform='translateY(-2px)';"
-                onmouseout="this.style.borderColor='#e2e8f0'; this.style.transform='translateY(0)';">
-
-                <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 10px;">
-                  <div
-                    style="width: 42px; height: 42px; border-radius: 12px; background: #eff6ff; color: #2563eb; display: flex; align-items: center; justify-content: center; font-size: 1.3rem;">
-                    <ion-icon name="storefront-outline"></ion-icon>
-                  </div>
-                  <div>
-                    <h4 style="margin: 0; font-weight: 800; color: #0f172a; font-size: 1rem;">{{ local.nombreProveedor
-                      }}</h4>
-                    <span style="font-size: 0.75rem; color: #64748b;">Cód. Prov: {{ local.proveedor }}</span>
-                  </div>
-                </div>
-
-                <div
-                  style="background: white; padding: 8px 12px; border-radius: 8px; border: 1px dashed #cbd5e1; margin-bottom: 12px; font-size: 0.82rem;">
-                  <span
-                    style="color: #64748b; font-size: 0.68rem; display: block; font-weight: 700; text-transform: uppercase;">Local
-                    Destino</span>
-                  <strong style="color: #0f172a;">{{ local.nombreCe }}</strong> <span style="color: #64748b;">({{
-                    local.ce }})</span>
-                </div>
-
-                <span
-                  style="background: #eff6ff; color: #1d4ed8; font-size: 0.75rem; font-weight: 800; padding: 4px 10px; border-radius: 8px;">
-                  {{ getPendingItemsCount(local.items) }} Pendientes / {{ local.items.length }} Totales
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <!-- SUB-VISTA B: DETALLE DEL LOCAL Y HERRAMIENTAS SAP -->
-          <div *ngIf="!loadingOrders && selectedLocalGroup">
-
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-              <ion-button fill="clear" color="medium" (click)="selectedLocalGroup = null">
-                <ion-icon slot="start" name="arrow-back-outline"></ion-icon>
-                Volver a Lista de Locales
-              </ion-button>
-
-              <div style="text-align: right;">
-                <h3 style="margin: 0; font-weight: 800; color: #0f172a;">{{ selectedLocalGroup.nombreProveedor }} ({{
-                  selectedLocalGroup.proveedor }})</h3>
-                <span style="font-size: 0.85rem; color: #475569; font-weight: 600;">
-                  Destino: <strong>{{ selectedLocalGroup.nombreCe }}</strong> | Código Ce: {{ selectedLocalGroup.ce }}
-                </span>
-              </div>
-            </div>
-
-            <!-- PESTAÑAS DENTRO DEL LOCAL -->
-            <div
-              style="display: flex; gap: 10px; margin-bottom: 20px; border-bottom: 2px solid #f1f5f9; padding-bottom: 10px;">
-              <button (click)="activeTabOrders = 'pendientes'"
-                [style.background]="activeTabOrders === 'pendientes' ? '#2563eb' : '#f1f5f9'"
-                [style.color]="activeTabOrders === 'pendientes' ? 'white' : '#475569'"
-                style="border: none; padding: 8px 18px; border-radius: 10px; font-weight: 800; font-size: 0.88rem; cursor: pointer; transition: all 0.2s;">
-                📋 Pendientes de Pickear ({{ getPendingItemsCount(selectedLocalGroup.items) }})
-              </button>
-
-              <button (click)="activeTabOrders = 'rolls'"
-                [style.background]="activeTabOrders === 'rolls' ? '#2563eb' : '#f1f5f9'"
-                [style.color]="activeTabOrders === 'rolls' ? 'white' : '#475569'"
-                style="border: none; padding: 8px 18px; border-radius: 10px; font-weight: 800; font-size: 0.88rem; cursor: pointer; transition: all 0.2s;">
-                📦 Contenido de Rolls ({{ activeRollsList.length }})
-              </button>
-            </div>
-
-            <!-- PESTAÑA 1: PENDIENTES DE PICKEAR -->
-            <div *ngIf="activeTabOrders === 'pendientes'">
-              <div *ngIf="getPendingItemsCount(selectedLocalGroup.items) === 0"
-                style="text-align: center; padding: 40px 0;">
-                <ion-icon name="checkmark-circle-outline" style="font-size: 60px; color: #10b981;"></ion-icon>
-                <h4 style="font-weight: 800; color: #0f172a; margin-top: 10px;">¡Pedido Completado!</h4>
-                <p style="color: #64748b; font-size: 0.9rem;">Todos los productos han sido asignados a sus respectivos
-                  Rolls.</p>
-              </div>
-
-              <div *ngFor="let item of getPendingItems(selectedLocalGroup.items)"
-                style="background: white; border: 1px solid #e2e8f0; border-left: 5px solid #3b82f6; border-radius: 12px; padding: 15px; margin-bottom: 12px;">
-
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 15px;">
-                  <div style="flex: 1;">
-                    <h4 style="margin: 0 0 4px 0; font-weight: 800; color: #0f172a; font-size: 0.98rem;">{{
-                      item.textoBreve }}</h4>
-                    <span style="font-size: 0.82rem; color: #64748b;">
-                      Artículo SAP: <strong style="color: #0f172a;">{{ item.articulo }}</strong> | OC/Doc: <strong
-                        style="color: #0f172a;">{{ item.docCompra }}</strong>
-                    </span>
-                  </div>
-
-                  <span
-                    style="background: #eff6ff; color: #1d4ed8; font-size: 0.85rem; font-weight: 800; padding: 4px 12px; border-radius: 8px;">
-                    Solicitado: {{ item.ctdReparto }} {{ item.ump }}
-                  </span>
-                </div>
-
-                <!-- CONTROLES DE PICKING Y ROLL -->
-                <div
-                  style="margin-top: 12px; padding: 12px; background: #f8fafc; border-radius: 10px; display: flex; align-items: center; justify-content: space-between; gap: 15px;">
-                  <div style="display: flex; align-items: center; gap: 15px; flex: 1;">
-
-                    <!-- Selector de Roll -->
-                    <div style="display: flex; flex-direction: column; gap: 4px;">
-                      <span
-                        style="font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Asignar
-                        a Roll:</span>
-                      <select [(ngModel)]="selectedRolls[item.rowIndex]"
-                        (change)="onRollSelectChange(item.rowIndex, $event)"
-                        style="background: white; border: 1px solid #cbd5e1; border-radius: 8px; font-weight: bold; padding: 6px 12px; font-size: 0.88rem; outline: none; cursor: pointer;">
-                        <option *ngFor="let rName of activeRollsList" [value]="rName">{{ rName }}</option>
-                        <option value="NEW_ROLL">➕ Crear Nuevo Roll...</option>
+          <div class="table-responsive" *ngIf="!loadingUsers">
+            <table class="users-table">
+              <thead><tr><th>Usuario</th><th>Identificador</th><th>Estado actual</th><th>Asignar rol</th></tr></thead>
+              <tbody>
+                <tr *ngFor="let user of users">
+                  <td>
+                    <div class="user-identity">
+                      <span class="user-avatar">{{ user.name.charAt(0) || '?' }}</span>
+                      <div><strong>{{ user.name }}</strong><small>{{ user.email }}</small></div>
+                    </div>
+                  </td>
+                  <td><code>{{ user.uid }}</code></td>
+                  <td><span class="role-badge" [attr.data-role]="getManagedRole(user.role) || 'unset'">{{ getRoleLabel(user.role) }}</span></td>
+                  <td>
+                    <div class="role-control">
+                      <ion-spinner *ngIf="updatingUserId === user.documentId" name="crescent"></ion-spinner>
+                      <select [ngModel]="getManagedRole(user.role)" (change)="updateUserRole(user, $event)"
+                        [disabled]="updatingUserId === user.documentId || user.uid === currentUserUid"
+                        [attr.title]="user.uid === currentUserUid ? 'No puedes modificar tu propio rol' : 'Asignar rol'">
+                        <option value="" disabled>Sin rol — asignar</option>
+                        <option value="movilizador">Movilizador</option>
+                        <option value="backoffice">Backoffice</option>
+                        <option value="admin">Administrador</option>
                       </select>
                     </div>
-
-                    <!-- Cantidad a enviar -->
-                    <div style="display: flex; flex-direction: column; gap: 4px;">
-                      <span
-                        style="font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Cantidad
-                        Enviada:</span>
-                      <input type="number" [(ngModel)]="pickedAmounts[item.rowIndex]" [max]="item.ctdReparto" min="1"
-                        style="width: 100px; background: white; border: 1px solid #cbd5e1; border-radius: 8px; font-weight: bold; padding: 6px; text-align: center; font-size: 0.9rem; outline: none;">
-                    </div>
-                  </div>
-
-                  <ion-button (click)="confirmPickItem(item)" color="success" size="small" mode="ios"
-                    style="font-weight: bold;">
-                    <ion-icon name="checkmark-circle-outline" slot="start"></ion-icon>
-                    Confirmar e Ingresar a {{ selectedRolls[item.rowIndex] || 'Roll 1' }}
-                  </ion-button>
-                </div>
-              </div>
-            </div>
-
-            <!-- PESTAÑA 2: CONTENIDO DE ROLLS CON HERRAMIENTAS DE COPIADO SAP -->
-            <div *ngIf="activeTabOrders === 'rolls'">
-              <div *ngIf="activeRollsList.length === 0" style="text-align: center; padding: 40px 0;">
-                <ion-icon name="cube-outline" style="font-size: 50px; color: #94a3b8;"></ion-icon>
-                <p style="color: #64748b;">Aún no se ha asignado mercadería a ningún Roll.</p>
-              </div>
-
-              <div *ngIf="activeRollsList.length > 0">
-
-                <!-- Selector Horizontal de Rolls -->
-                <div
-                  style="margin-bottom: 15px; display: flex; gap: 8px; align-items: center; overflow-x: auto; padding-bottom: 5px;">
-                  <span style="font-weight: 700; color: #475569; font-size: 0.85rem; white-space: nowrap;">Seleccionar
-                    Roll:</span>
-                  <button *ngFor="let rName of activeRollsList" (click)="selectedRollToInspect = rName"
-                    [style.background]="selectedRollToInspect === rName ? '#2563eb' : 'white'"
-                    [style.color]="selectedRollToInspect === rName ? 'white' : '#334155'"
-                    style="border: 1px solid #cbd5e1; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 0.82rem; cursor: pointer; transition: all 0.2s; white-space: nowrap;">
-                    📦 {{ rName }} ({{ getRollItemsCount(rName) }} SKUs)
-                  </button>
-                </div>
-
-                <!-- DETALLE Y ACCIONES SAP DEL ROLL SELECCIONADO -->
-                <div *ngIf="selectedRollToInspect"
-                  style="background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 14px; padding: 18px; margin-bottom: 15px;">
-
-                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-                    <div>
-                      <h4 style="margin: 0; font-weight: 800; color: #0369a1; font-size: 1.05rem;">
-                        📦 Mercadería Empacada en {{ selectedRollToInspect }}
-                      </h4>
-                      <span style="font-size: 0.82rem; color: #0284c7;">
-                        Contiene {{ getRollItemsCount(selectedRollToInspect) }} tipo(s) de producto — Total: <strong>{{
-                          getRollTotalUnits(selectedRollToInspect) }} Unidades</strong>
-                      </span>
-                    </div>
-
-                    <!-- BOTONES COPIAR A PORTAPAPELES PARA SAP -->
-                    <div style="display: flex; gap: 10px;">
-                      <ion-button (click)="copyRollSaps()" color="primary" mode="ios" style="font-weight: bold;">
-                        <ion-icon name="copy-outline" slot="start"></ion-icon>
-                        Copiar Todos los SAPs
-                      </ion-button>
-
-                      <ion-button (click)="copyRollDocs()" color="tertiary" mode="ios" style="font-weight: bold;">
-                        <ion-icon name="document-text-outline" slot="start"></ion-icon>
-                        Copiar OCs / Docs
-                      </ion-button>
-                    </div>
-                  </div>
-
-                  <!-- LISTA DE ARTÍCULOS EN EL ROLL CON CANTIDADES REPARTO VS ENTREGADA -->
-                  <div *ngFor="let item of getItemsInRoll(selectedRollToInspect)"
-                    style="background: white; border: 1px solid #e2e8f0; border-left: 5px solid #10b981; border-radius: 10px; padding: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;">
-
-                    <div>
-                      <h5 style="margin: 0 0 2px 0; font-weight: 800; color: #0f172a; font-size: 0.92rem;">{{
-                        item.textoBreve }}</h5>
-                      <span style="font-size: 0.8rem; color: #64748b;">
-                        SAP: <strong style="color: #0f172a;">{{ item.articulo }}</strong> | OC/Doc: <strong
-                          style="color: #0f172a;">{{ item.docCompra }}</strong>
-                      </span>
-                    </div>
-
-                    <div style="text-align: right;">
-                      <span style="font-size: 1.15rem; font-weight: 900; color: #059669; display: block;">
-                        {{ item.ctdEntr }} {{ item.ump }}
-                      </span>
-                      <span style="font-size: 0.72rem; color: #64748b; font-weight: 600;">
-                        (Solicitado: {{ item.ctdReparto }} {{ item.ump }})
-                      </span>
-                    </div>
-                  </div>
-
-                </div>
-              </div>
-            </div>
-
-          </div>
-        </div>
-
-        <!-- =================================================================== -->
-        <!-- Tabla de Control de Inventario Disponible                           -->
-        <!-- =================================================================== -->
-        <div class="glass-card table-card" style="margin-top: 25px;">
-          <div class="card-header"
-            style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-            <div>
-              <h3 style="margin: 0; font-size: 1.2rem; font-weight: 700; color: #2d3748;">Control de Inventario
-                Disponible</h3>
-              <p style="margin: 3px 0 0; font-size: 0.85rem; color: #718096;">Sincronizado en tiempo real con racks</p>
-            </div>
-            <ion-button (click)="exportCSV()" color="success" size="small" mode="ios"
-              [disabled]="products.length === 0">
-              <ion-icon name="download-outline" slot="start"></ion-icon>
-              Descargar Reporte (CSV / Excel)
-            </ion-button>
-          </div>
-          <div class="table-responsive">
-            <table class="inventory-table">
-              <thead>
-                <tr>
-                  <th>Artículo SAP</th>
-                  <th>Descripción / Producto</th>
-                  <th>Ubicación</th>
-                  <th style="text-align: center;">Stock (Unidades)</th>
-                  <th style="text-align: center;">Empaque</th>
-                  <th style="text-align: center;">Equiv. Cajas</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr *ngFor="let p of products">
-                  <td><strong style="color: #4a5568;">{{ p.sap }}</strong></td>
-                  <td>
-                    <div class="prod-name">{{ p.name }}</div>
-                    <div class="prod-ean">EAN: {{ p.ean }} <span *ngIf="p.dun14">| DUN14: {{ p.dun14 }}</span></div>
-                  </td>
-                  <td><span class="badge-loc">{{ p.location }}</span></td>
-                  <td style="text-align: center;" class="font-bold"
-                    [ngClass]="p.stock <= 10 ? 'text-danger' : 'text-success'">
-                    {{ p.stock }} unds
-                  </td>
-                  <td style="text-align: center; color: #64748b; font-size: 0.85rem;">
-                    {{ p.unitsPerBox || 1 }} U/Caja
-                  </td>
-                  <td style="text-align: center;" class="font-bold" style="color: #4a5568;">
-                    {{ (p.stock / (p.unitsPerBox || 1)) | number:'1.0-1' }} cjs
                   </td>
                 </tr>
-                <tr *ngIf="products.length === 0">
-                  <td colspan="6" style="text-align: center; color: #718096; padding: 30px;">
-                    Cargando listado de racks o sin productos registrados...
-                  </td>
+                <tr *ngIf="users.length === 0">
+                  <td colspan="4"><div class="table-empty"><ion-icon name="people-outline"></ion-icon><strong>Sin perfiles</strong><span>No existen documentos en la colección de usuarios.</span></div></td>
                 </tr>
               </tbody>
             </table>
           </div>
-        </div>
-
+        </article>
       </div>
 
-      <!-- Columna Lateral (Derecha): Feed de Movimientos -->
-      <div class="side-column">
-        <div class="glass-card feed-card">
-          <div class="card-header">
-            <h3>Movimientos en Vivo</h3>
-            <span class="view-all" routerLink="/main/history">Ver Historial</span>
-          </div>
-          <div class="feed-list">
-            <div class="feed-item" *ngFor="let m of recentMovements">
-              <div class="avatar" [ngClass]="m.type === 'inbound' ? 'icon-inbound' : 'icon-outbound'">
-                <ion-icon [name]="m.type === 'inbound' ? 'arrow-down' : 'arrow-up'"></ion-icon>
-              </div>
-              <div class="feed-info">
-                <h4>{{ m.type === 'inbound' ? '+' : '-' }}{{ m.amount }} {{ m.operatorMode === 'boxes' ? 'Cajas' :
-                  'Unds' }}</h4>
-                <p>SAP: {{ m.sap }} | {{ m.date | date:'dd/MM HH:mm' }}</p>
-              </div>
-            </div>
-            <div *ngIf="recentMovements.length === 0" style="text-align: center; color: #718096; margin-top: 20px;">
-              <p>No hay movimientos recientes.</p>
-            </div>
-          </div>
-        </div>
+      <div class="security-note">
+        <ion-icon name="shield-checkmark-outline"></ion-icon>
+        <div><strong>Administración restringida</strong><span>Solo los administradores pueden crear cuentas o modificar roles. Tu propio rol está protegido durante la sesión actual.</span></div>
       </div>
-
-    </div>
-  </div>
+    </section>
+  </main>
 </ion-content>

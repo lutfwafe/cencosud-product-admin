@@ -1,11 +1,36 @@
 import { Component, OnInit } from '@angular/core';
+import { AlertController } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import {
   storefrontOutline, arrowBackOutline, cubeOutline,
   checkmarkCircleOutline, archiveOutline, addCircleOutline,
-  copyOutline, documentTextOutline
+  copyOutline, documentTextOutline, barcodeOutline, locationOutline
 } from 'ionicons/icons';
 import { Utils } from 'src/app/services/utils';
+import {
+  FirebaseService,
+  PickingRollClosure,
+  PickingRollCloseItem,
+  PickingRollConversionPreview,
+  PickingRollMovement,
+  PickingRollStatus
+} from 'src/app/services/firebase';
+import { NavScrollService } from 'src/app/services/nav-scroll.service';
+import { PickingRollSheetsSyncService } from 'src/app/services/picking-roll-sheets-sync.service';
+
+interface PickingInventoryDetails {
+  ean: string;
+  dun14: string;
+  location: string;
+  stock: number;
+  unitsPerBox: number | null;
+  hasAssignedLocation: boolean;
+}
+
+interface JumboImageCacheEntry {
+  url: string;
+  expiresAt: number;
+}
 
 @Component({
   selector: 'app-pedidos',
@@ -17,36 +42,85 @@ export class PedidosPage implements OnInit {
   GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbyWD_z8xRMH2VLctObdsL7SMYHDmSnyNC1jzCnPwmXoyTCXMqbU-DuPZvxxAzPPSDeh/exec';
 
   loading: boolean = true;
+  isSyncing: boolean = false;
   rawOrders: any[] = [];
   localesGroup: any[] = [];
   selectedLocalGroup: any = null;
 
   // Control de pestañas en el detalle: 'pendientes' | 'rolls'
   activeTab: string = 'pendientes';
+  selectedCategory: string = 'todos';
 
   // Lista dinámica de Rolls activos para el local seleccionado
   activeRollsList: string[] = [];
   selectedRollToInspect: string = '';
+  rollStatuses: { [rollName: string]: PickingRollStatus } = {};
+  loadingRollStatuses: boolean = false;
+  private rollClosures: { [rollName: string]: PickingRollClosure } = {};
+  private rollStatusEpoch = 0;
 
   // Estados locales para los inputs de cada tarjeta
   pickedAmounts: { [rowIndex: number]: number } = {};
   selectedRolls: { [rowIndex: number]: string } = {};
+  editedPickedAmounts: { [rowIndex: number]: number } = {};
+  private updatingPickRows = new Set<number>();
+  private pendingPickSyncs = 0;
+  private lastScrollTop = 0;
+  private scrollDownStartTop = 0;
+  private imageSearchEpoch = 0;
+  private readonly JUMBO_IMAGE_CACHE_KEY = 'product_images_v2';
+  private readonly JUMBO_IMAGE_CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
+  private readonly JUMBO_IMAGE_MISS_TTL = 24 * 60 * 60 * 1000;
 
   // Diccionario dinámico de nombres de locales
   localDictionary: { [code: string]: string } = {};
 
-  constructor(private utilsSvc: Utils) {
+  constructor(
+    private utilsSvc: Utils,
+    private firebaseSvc: FirebaseService,
+    private pickingRollSheetsSyncSvc: PickingRollSheetsSyncService,
+    private navScrollSvc: NavScrollService,
+    private alertController: AlertController
+  ) {
     addIcons({
       storefrontOutline, arrowBackOutline, cubeOutline,
       checkmarkCircleOutline, archiveOutline, addCircleOutline,
-      copyOutline, documentTextOutline
+      copyOutline, documentTextOutline, barcodeOutline, locationOutline
     });
   }
 
   ngOnInit() { }
 
   ionViewWillEnter() {
+    this.resetBottomNav();
     this.fetchOrdersAndLocalesFromDrive();
+  }
+
+  ionViewWillLeave() {
+    this.resetBottomNav();
+    this.imageSearchEpoch += 1;
+  }
+
+  onContentScroll(event: any) {
+    const scrollTop = Math.max(0, Number(event.detail?.scrollTop) || 0);
+
+    if (scrollTop <= 0) {
+      this.navScrollSvc.setNavVisible(true);
+      this.scrollDownStartTop = 0;
+    } else if (scrollTop < this.lastScrollTop) {
+      this.navScrollSvc.setNavVisible(true);
+      this.scrollDownStartTop = scrollTop;
+    } else if (scrollTop > this.lastScrollTop && scrollTop - this.scrollDownStartTop > 30) {
+      this.navScrollSvc.setNavVisible(false);
+    }
+
+    this.lastScrollTop = scrollTop;
+  }
+
+  private resetBottomNav() {
+    this.lastScrollTop = 0;
+    this.scrollDownStartTop = 0;
+    this.navScrollSvc.reset();
   }
 
   async fetchOrdersAndLocalesFromDrive() {
@@ -74,12 +148,66 @@ export class PedidosPage implements OnInit {
         console.warn('Error cargando locales:', errLoc);
       }
 
-      // 2. Obtener lista de pedidos
-      const response = await CapacitorHttp.get({
-        url: `${this.GOOGLE_URL}?action=getOrders`
-      });
+      // 2. Obtener pedidos y categorías exclusivamente desde Excel en Drive.
+      const categoryBySap = new Map<string, string>();
+      const inventoryBySap = new Map<string, PickingInventoryDetails>();
+      const imageBySap = new Map<string, string>();
+      let inventoryLookupCompleted = false;
+      const [response, inventoryResponse] = await Promise.all([
+        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getOrders` }),
+        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getInventory` }).catch(error => {
+          console.warn('No se pudo cargar el maestro de categorías desde Drive.', error);
+          return null;
+        })
+      ]);
+
+      if (inventoryResponse) {
+        const inventoryData = typeof inventoryResponse.data === 'string'
+          ? JSON.parse(inventoryResponse.data)
+          : inventoryResponse.data;
+
+        if (Array.isArray(inventoryData)) {
+          inventoryLookupCompleted = true;
+          inventoryData.forEach((inventoryItem: any) => {
+            const sap = this.normalizeSap(inventoryItem.sap ?? inventoryItem.articulo);
+            if (!sap) return;
+
+            const location = String(inventoryItem.location ?? inventoryItem.ubicacion ?? '').trim();
+            const stock = Number(inventoryItem.stock);
+            const rawUnitsPerBox = inventoryItem.unitsPerBox ?? inventoryItem.units_per_box ??
+              inventoryItem.unidadesPorCaja ?? inventoryItem.unidades_por_caja ?? inventoryItem.factorCaja;
+            const unitsPerBox = Number(rawUnitsPerBox);
+            const sheetImageUrl = this.getSheetImageUrl(inventoryItem);
+            categoryBySap.set(sap, this.normalizeCategory(inventoryItem.category ?? inventoryItem.categoria));
+            if (sheetImageUrl) imageBySap.set(sap, sheetImageUrl);
+            inventoryBySap.set(sap, {
+              ean: this.normalizeBarcode(inventoryItem.ean),
+              dun14: this.normalizeBarcode(inventoryItem.dun14),
+              location,
+              stock: Number.isFinite(stock) ? stock : 0,
+              unitsPerBox: Number.isFinite(unitsPerBox) && unitsPerBox > 0 ? unitsPerBox : null,
+              hasAssignedLocation: this.hasAssignedLocation(location)
+            });
+          });
+        }
+      }
+
       const data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
-      this.rawOrders = data || [];
+      const latestOrderVersions = Array.isArray(data) ? this.getLatestOrderVersions(data) : [];
+      this.rawOrders = latestOrderVersions
+        .map((item: any) => {
+          const normalizedSap = this.normalizeSap(item.articulo);
+          const inventory = inventoryBySap.get(normalizedSap) || null;
+          const sheetImageUrl = imageBySap.get(normalizedSap) || this.getSheetImageUrl(item);
+          return {
+            ...item,
+            category: categoryBySap.get(normalizedSap) || 'seco',
+            inventory,
+            inventoryLookupCompleted,
+            productImageUrl: sheetImageUrl,
+            productImageLoading: !sheetImageUrl
+          };
+        });
 
       // Inicializar valores por defecto para respuesta
       this.rawOrders.forEach(item => {
@@ -136,7 +264,12 @@ export class PedidosPage implements OnInit {
   selectLocal(localGroup: any) {
     this.selectedLocalGroup = localGroup;
     this.activeTab = 'pendientes';
+    this.selectedCategory = 'todos';
+    this.selectedRollToInspect = '';
+    this.rollStatuses = {};
+    this.rollClosures = {};
     this.updateActiveRollsForSelectedLocal();
+    void this.resolveJumboProductImages(localGroup.items || []);
   }
 
   updateActiveRollsForSelectedLocal() {
@@ -165,19 +298,21 @@ export class PedidosPage implements OnInit {
     if (!this.selectedRollToInspect && this.activeRollsList.length > 0) {
       this.selectedRollToInspect = this.activeRollsList[0];
     }
+
+    void this.loadRollStatuses();
   }
 
   onRollSelectChange(rowIndex: number, event: any) {
     const value = event.detail.value;
 
     if (value === 'NEW_ROLL') {
-      const nextNum = this.activeRollsList.length + 1;
-      const newRollName = `Roll ${nextNum}`;
+      const newRollName = this.getNextRollName();
 
       if (!this.activeRollsList.includes(newRollName)) {
         this.activeRollsList.push(newRollName);
       }
 
+      this.rollStatuses[newRollName] = 'picking';
       this.selectedRolls[rowIndex] = newRollName;
       this.utilsSvc.presentToast({
         message: `Se ha creado el ${newRollName}`,
@@ -187,11 +322,350 @@ export class PedidosPage implements OnInit {
   }
 
   getPendingItems(items: any[]): any[] {
-    return items.filter(i => !i.roll || i.roll.trim() === '');
+    const pendingItems = (items || []).filter(item => !item.roll || item.roll.trim() === '');
+    if (this.selectedCategory === 'todos') return pendingItems;
+    return pendingItems.filter(item => this.normalizeCategory(item.category) === this.selectedCategory);
   }
 
   getPendingItemsCount(items: any[]): number {
-    return this.getPendingItems(items).length;
+    return (items || []).filter(item => !item.roll || item.roll.trim() === '').length;
+  }
+
+  getCategoryCount(items: any[], category: string): number {
+    const normalizedCategory = this.normalizeCategory(category);
+    return (items || []).filter(item =>
+      (!item.roll || item.roll.trim() === '') &&
+      this.normalizeCategory(item.category) === normalizedCategory
+    ).length;
+  }
+
+  getCategoryColor(category: unknown): string {
+    const colors: Record<string, string> = {
+      congelado: 'danger',
+      refrigerado: 'success',
+      nonfood: 'tertiary',
+      seco: 'medium'
+    };
+    return colors[this.normalizeCategory(category)] || 'medium';
+  }
+
+  getCategoryLabel(category: unknown): string {
+    const labels: Record<string, string> = {
+      congelado: 'Congelado',
+      refrigerado: 'Refrigerado',
+      nonfood: 'Non-Food',
+      seco: 'Seco'
+    };
+    return labels[this.normalizeCategory(category)] || 'Seco';
+  }
+
+  private normalizeSap(value: unknown): string {
+    return String(value ?? '')
+      .trim()
+      .replace(/\.0+$/, '')
+      .replace(/^0+(?=\d)/, '');
+  }
+
+  private getLatestOrderVersions(orders: any[]): any[] {
+    const latestByLine = new Map<string, { item: any; version: number; order: number }>();
+
+    (orders || []).forEach((item, index) => {
+      const key = this.getOrderLineKey(item, index);
+      const rowIndex = Number(item?.rowIndex);
+      const version = Number.isFinite(rowIndex) ? rowIndex : index;
+      const current = latestByLine.get(key);
+
+      if (!current || version >= current.version) {
+        latestByLine.set(key, {
+          item,
+          version,
+          order: current?.order ?? index
+        });
+      }
+    });
+
+    return Array.from(latestByLine.values())
+      .sort((a, b) => a.order - b.order)
+      .map(entry => entry.item);
+  }
+
+  private getOrderLineKey(item: any, fallbackIndex: number): string {
+    const documentNumber = String(item?.docCompra ?? '').trim().toUpperCase();
+    const position = String(item?.pos ?? '').trim().toUpperCase();
+    const sap = this.normalizeSap(item?.articulo);
+    if (!documentNumber || !position || !sap) {
+      return `row:${String(item?.rowIndex ?? fallbackIndex)}`;
+    }
+
+    return [
+      documentNumber,
+      position,
+      sap,
+      String(item?.ce ?? '').trim().toUpperCase(),
+      String(item?.proveedor ?? '').trim().toUpperCase()
+    ].join('|');
+  }
+
+  private normalizeCategory(value: unknown): string {
+    const category = String(value ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase()
+      .replace(/[\s_-]+/g, '');
+
+    if (category.includes('congel')) return 'congelado';
+    if (category.includes('refrig') || category === 'refri') return 'refrigerado';
+    if (category.includes('nonfood') || category.includes('nofood')) return 'nonfood';
+    return 'seco';
+  }
+
+  private normalizeBarcode(value: unknown): string {
+    const barcode = String(value ?? '').trim();
+    return ['undefined', 'null', 'n/a', 'na', '-'].includes(barcode.toLowerCase()) ? '' : barcode;
+  }
+
+  private hasAssignedLocation(value: unknown): boolean {
+    const location = String(value ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase()
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ');
+
+    if (!location) return false;
+    const unassignedValues = [
+      'n/a', 'na', 'null', 'undefined', 'pendiente', 'por asignar', 'sin rack', '-'
+    ];
+    const unassignedPrefixes = [
+      'sin asignar', 'sin assignar', 'sin ubicacion', 'no asignado', 'no asignada'
+    ];
+
+    return !unassignedValues.includes(location)
+      && !unassignedPrefixes.some(prefix => location.startsWith(prefix));
+  }
+
+  private getSheetImageUrl(inventoryItem: any): string {
+    const value = inventoryItem.imageUrl
+      ?? inventoryItem.image
+      ?? inventoryItem.imagen
+      ?? inventoryItem.urlImagen;
+    const url = String(value ?? '').trim();
+    return /^https:\/\//i.test(url) ? url : '';
+  }
+
+  private async resolveJumboProductImages(orders: any[]): Promise<void> {
+    const epoch = ++this.imageSearchEpoch;
+    const cache = this.getJumboImageCache();
+    const ordersBySap = new Map<string, any[]>();
+
+    orders.forEach(order => {
+      if (order.productImageUrl) return;
+      const sap = this.normalizeSap(order.articulo);
+      if (!sap) {
+        order.productImageLoading = false;
+        return;
+      }
+
+      const cached = cache[sap];
+      if (cached && cached.expiresAt > Date.now()) {
+        order.productImageUrl = cached.url;
+        order.productImageLoading = false;
+        return;
+      }
+
+      const relatedOrders = ordersBySap.get(sap) || [];
+      relatedOrders.push(order);
+      ordersBySap.set(sap, relatedOrders);
+    });
+
+    const pendingSaps = Array.from(ordersBySap.keys());
+    let nextIndex = 0;
+
+    const worker = async () => {
+      while (nextIndex < pendingSaps.length && epoch === this.imageSearchEpoch) {
+        const sap = pendingSaps[nextIndex++];
+        const relatedOrders = ordersBySap.get(sap) || [];
+        const ean = relatedOrders.find(order => order.inventory?.ean)?.inventory?.ean
+          || this.normalizeBarcode(relatedOrders.find(order => order.ean)?.ean);
+        const jumboImageUrl = await this.findJumboImageBySap(sap);
+        const openCatalogImageUrl = jumboImageUrl ? '' : await this.findOpenCatalogImageByEan(ean);
+        const imageUrl = jumboImageUrl
+          || openCatalogImageUrl
+          || await this.findTrustedRetailerImageByEan(ean);
+        if (epoch !== this.imageSearchEpoch) return;
+
+        relatedOrders.forEach(order => {
+          order.productImageUrl = imageUrl;
+          order.productImageLoading = false;
+        });
+
+        cache[sap] = {
+          url: imageUrl,
+          expiresAt: Date.now() + (imageUrl ? this.JUMBO_IMAGE_CACHE_TTL : this.JUMBO_IMAGE_MISS_TTL)
+        };
+        this.saveJumboImageCache(cache);
+      }
+    };
+
+    const concurrency = Math.min(3, pendingSaps.length);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  }
+
+  private async findJumboImageBySap(sap: string): Promise<string> {
+    try {
+      const { CapacitorHttp } = await import('@capacitor/core');
+      const response = await CapacitorHttp.get({
+        url: `https://www.jumbo.cl/busqueda?ft=${encodeURIComponent(sap)}`,
+        headers: { Accept: 'text/html' }
+      });
+
+      if (response.status < 200 || response.status >= 300) return '';
+      const html = typeof response.data === 'string' ? response.data : JSON.stringify(response.data);
+      const matches = html.match(/https:\/\/jumbocl\.vtex(?:img\.com\.br|assets\.com)\/arquivos\/ids\/[^"'<>\\\s]+/gi) || [];
+      const imageUrl = matches.find(url => /\.(?:jpe?g|png|webp)(?:\?|$)/i.test(url));
+      return imageUrl ? this.decodeImageUrl(imageUrl) : '';
+    } catch (error) {
+      console.warn(`No se pudo obtener la imagen Jumbo del SAP ${sap}.`, error);
+      return '';
+    }
+  }
+
+  private async findOpenCatalogImageByEan(ean: string): Promise<string> {
+    const requestedCode = this.normalizeGtin(ean);
+    if (!requestedCode) return '';
+
+    try {
+      const { CapacitorHttp } = await import('@capacitor/core');
+      const response = await CapacitorHttp.get({
+        url: `https://world.openfoodfacts.org/api/v3/product/${encodeURIComponent(ean)}`,
+        params: {
+          fields: 'code,product_name,image_front_url,image_url',
+          product_type: 'all'
+        },
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'DarkStoreInventory/1.0'
+        }
+      });
+
+      if (response.status < 200 || response.status >= 300) return '';
+      const data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
+      const returnedCode = this.normalizeGtin(data?.product?.code);
+      if (data?.status !== 'success' || returnedCode !== requestedCode) return '';
+
+      const imageUrl = String(data.product.image_front_url || data.product.image_url || '').trim();
+      return this.isAllowedOpenCatalogImage(imageUrl) ? imageUrl : '';
+    } catch (error) {
+      console.warn(`No se encontró una imagen alternativa para el EAN ${ean}.`, error);
+      return '';
+    }
+  }
+
+  private async findTrustedRetailerImageByEan(ean: string): Promise<string> {
+    const requestedCode = this.normalizeGtin(ean);
+    if (!requestedCode) return '';
+
+    const catalogs = [
+      {
+        endpoint: 'https://cugat.cl/wp-json/wc/store/v1/products',
+        allowedHost: 'cugat.cl'
+      },
+      {
+        endpoint: 'https://papudo.ayfmarket.cl/wp-json/wc/store/v1/products',
+        allowedHost: 'papudo.ayfmarket.cl'
+      }
+    ];
+
+    const { CapacitorHttp } = await import('@capacitor/core');
+    for (const catalog of catalogs) {
+      try {
+        const response = await CapacitorHttp.get({
+          url: catalog.endpoint,
+          params: { search: ean, per_page: '3' },
+          headers: { Accept: 'application/json' }
+        });
+        if (response.status < 200 || response.status >= 300) continue;
+
+        const products = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
+        if (!Array.isArray(products)) continue;
+
+        const exactProduct = products.find(product => this.normalizeGtin(product?.sku) === requestedCode);
+        const imageUrl = String(exactProduct?.images?.[0]?.src || '').trim();
+        if (this.isAllowedRetailerImage(imageUrl, catalog.allowedHost)) return imageUrl;
+      } catch (error) {
+        console.warn(`No se pudo consultar el catálogo ${catalog.allowedHost}.`, error);
+      }
+    }
+
+    return '';
+  }
+
+  private normalizeGtin(value: unknown): string {
+    return String(value ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  }
+
+  private isAllowedOpenCatalogImage(value: string): boolean {
+    try {
+      const url = new URL(value);
+      const allowedHosts = [
+        'images.openfoodfacts.org',
+        'images.openproductsfacts.org',
+        'images.openbeautyfacts.org',
+        'images.openpetfoodfacts.org'
+      ];
+      return url.protocol === 'https:' && allowedHosts.includes(url.hostname.toLowerCase());
+    } catch {
+      return false;
+    }
+  }
+
+  private isAllowedRetailerImage(value: string, allowedHost: string): boolean {
+    try {
+      const url = new URL(value);
+      const hostname = url.hostname.toLowerCase();
+      return url.protocol === 'https:'
+        && (hostname === allowedHost || hostname.endsWith(`.${allowedHost}`));
+    } catch {
+      return false;
+    }
+  }
+
+  private decodeImageUrl(url: string): string {
+    return url
+      .replace(/\\u0026/gi, '&')
+      .replace(/&amp;/gi, '&')
+      .replace(/\\\//g, '/');
+  }
+
+  private getJumboImageCache(): Record<string, JumboImageCacheEntry> {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(this.JUMBO_IMAGE_CACHE_KEY) || '{}');
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private saveJumboImageCache(cache: Record<string, JumboImageCacheEntry>): void {
+    const activeCache = Object.keys(cache).reduce((result, sap) => {
+      if (cache[sap]?.expiresAt > Date.now()) result[sap] = cache[sap];
+      return result;
+    }, {} as Record<string, JumboImageCacheEntry>);
+    localStorage.setItem(this.JUMBO_IMAGE_CACHE_KEY, JSON.stringify(activeCache));
+  }
+
+  onProductImageError(item: any): void {
+    if (!item) return;
+    const sap = this.normalizeSap(item.articulo);
+    const cache = this.getJumboImageCache();
+    if (sap && cache[sap]) {
+      delete cache[sap];
+      this.saveJumboImageCache(cache);
+    }
+    item.productImageUrl = '';
+    item.productImageLoading = false;
   }
 
   getItemsInRoll(rollName: string): any[] {
@@ -205,6 +679,263 @@ export class PedidosPage implements OnInit {
 
   getRollTotalUnits(rollName: string): number {
     return this.getItemsInRoll(rollName).reduce((sum, item) => sum + Number(item.ctdEntr || 0), 0);
+  }
+
+  getRollPickedSummary(rollName: string): string {
+    const totals = new Map<string, number>();
+    this.getItemsInRoll(rollName).forEach(item => {
+      const unit = String(item.ump || 'UN').trim().toUpperCase();
+      totals.set(unit, (totals.get(unit) || 0) + Number(item.ctdEntr || 0));
+    });
+    return Array.from(totals.entries()).map(([unit, amount]) => `${amount} ${unit}`).join(' · ');
+  }
+
+  getEditedPickedAmount(item: any): number {
+    const rowIndex = Number(item.rowIndex);
+    const editedAmount = this.editedPickedAmounts[rowIndex];
+    return Number.isFinite(editedAmount) ? editedAmount : Number(item.ctdEntr || 0);
+  }
+
+  setEditedPickedAmount(item: any, value: unknown): void {
+    const parsedValue = Number(value);
+    if (!Number.isFinite(parsedValue)) return;
+    this.editedPickedAmounts[Number(item.rowIndex)] = Math.trunc(parsedValue);
+  }
+
+  adjustEditedPickedAmount(item: any, delta: number): void {
+    const requestedAmount = Math.max(1, Number(item.ctdReparto || 1));
+    const nextAmount = Math.min(requestedAmount, Math.max(1, this.getEditedPickedAmount(item) + delta));
+    this.editedPickedAmounts[Number(item.rowIndex)] = nextAmount;
+  }
+
+  hasEditedPickedAmount(item: any): boolean {
+    return this.getEditedPickedAmount(item) !== Number(item.ctdEntr || 0);
+  }
+
+  isPickItemUpdating(item: any): boolean {
+    return this.updatingPickRows.has(Number(item.rowIndex));
+  }
+
+  isRollClosed(rollName: string): boolean {
+    return this.rollStatuses[rollName] === 'closed';
+  }
+
+  isRollClosing(rollName: string): boolean {
+    return this.rollStatuses[rollName] === 'closing';
+  }
+
+  getRollStatusLabel(rollName: string): string {
+    if (this.requiresRollUnitCorrection(rollName)) return 'Requiere ajuste U/M';
+    if (this.isRollClosed(rollName)) return 'Cerrado';
+    if (this.isRollClosing(rollName)) return 'Cerrando…';
+    return 'En picking';
+  }
+
+  requiresRollUnitCorrection(rollName: string): boolean {
+    return this.rollClosures[rollName]?.requiresUnitConversion === true;
+  }
+
+  private async loadRollStatuses(): Promise<void> {
+    if (!this.selectedLocalGroup) return;
+
+    const epoch = ++this.rollStatusEpoch;
+    const groupCode = String(this.selectedLocalGroup.codigo || '');
+    const rolls = [...this.activeRollsList];
+    this.loadingRollStatuses = true;
+    rolls.forEach(rollName => {
+      if (!this.rollStatuses[rollName]) this.rollStatuses[rollName] = 'picking';
+    });
+
+    const closures = await Promise.all(rolls.map(async rollName => {
+      const items = this.getRollCloseItems(rollName);
+      if (items.length === 0) {
+        return { rollName, closure: null as PickingRollClosure | null };
+      }
+      try {
+        const closure = await this.firebaseSvc.getPickingRollClosure(groupCode, rollName, items);
+        return { rollName, closure };
+      } catch (error) {
+        console.warn(`No se pudo consultar el estado de ${rollName}`, error);
+        return { rollName, closure: null as PickingRollClosure | null };
+      }
+    }));
+
+    if (epoch !== this.rollStatusEpoch || groupCode !== String(this.selectedLocalGroup?.codigo || '')) return;
+
+    closures.forEach(({ rollName, closure }) => {
+      if (!closure) return;
+      this.rollClosures[rollName] = closure;
+      this.rollStatuses[rollName] = closure.status;
+      if (closure.status === 'closed' && (!closure.sheetsSynced || closure.sheetsSyncVersion < 2) && closure.movements.length > 0) {
+        void this.syncClosedRollWithSheets(closure, false).catch(error => {
+          console.warn(`La sincronización pendiente de ${rollName} todavía no pudo completarse.`, error);
+        });
+      }
+    });
+    this.loadingRollStatuses = false;
+    this.ensurePendingItemsUseOpenRoll();
+  }
+
+  private ensurePendingItemsUseOpenRoll(): void {
+    if (!this.selectedLocalGroup) return;
+    const pendingItems = this.getPendingItems(this.selectedLocalGroup.items);
+    if (pendingItems.length === 0) return;
+
+    let openRoll = this.activeRollsList.find(rollName => !this.isRollClosed(rollName));
+    if (!openRoll) {
+      openRoll = this.getNextRollName();
+      this.activeRollsList.push(openRoll);
+      this.rollStatuses[openRoll] = 'picking';
+    }
+
+    pendingItems.forEach(item => {
+      const selected = this.selectedRolls[item.rowIndex];
+      if (!selected || this.isRollClosed(selected)) this.selectedRolls[item.rowIndex] = openRoll!;
+    });
+  }
+
+  private getNextRollName(): string {
+    let number = 1;
+    while (this.activeRollsList.includes(`Roll ${number}`)) number += 1;
+    return `Roll ${number}`;
+  }
+
+  private getRollCloseItems(rollName: string): PickingRollCloseItem[] {
+    return this.getItemsInRoll(rollName).map(item => ({
+      rowIndex: item.rowIndex,
+      sap: item.articulo,
+      amount: Number(item.ctdEntr || 0),
+      productName: item.textoBreve,
+      ean: item.inventory?.ean,
+      dun14: item.inventory?.dun14,
+      location: item.inventory?.location,
+      documentNumber: item.docCompra,
+      unitOfMeasure: item.ump,
+      unitsPerBox: item.inventory?.unitsPerBox || undefined,
+      stock: item.inventory?.stock,
+      inventoryRegistered: item.inventory ? true : (item.inventoryLookupCompleted ? false : undefined),
+      hasAssignedLocation: item.inventory?.hasAssignedLocation === true
+    }));
+  }
+
+  async confirmCloseRoll(rollName: string): Promise<void> {
+    if (!rollName || (this.isRollClosed(rollName) && !this.requiresRollUnitCorrection(rollName)) || this.isRollClosing(rollName)) return;
+    if (this.loadingRollStatuses || this.pendingPickSyncs > 0) {
+      this.utilsSvc.presentToast({ message: 'Espera a que terminen los pickeos pendientes antes de cerrar el roll.', color: 'warning', duration: 2800, position: 'middle' });
+      return;
+    }
+    const items = this.getRollCloseItems(rollName);
+    if (items.length === 0) {
+      this.utilsSvc.presentToast({ message: 'El roll todavía no contiene productos.', color: 'warning', duration: 2500, position: 'middle' });
+      return;
+    }
+
+    let preview: PickingRollConversionPreview;
+    try {
+      preview = await this.firebaseSvc.getPickingRollConversionPreview(items);
+    } catch (error: any) {
+      this.utilsSvc.presentToast({
+        message: error?.message || 'No se pudo calcular la equivalencia de unidades.',
+        color: 'danger', duration: 4500, position: 'middle'
+      });
+      return;
+    }
+
+    const isCorrection = this.requiresRollUnitCorrection(rollName);
+    const uncontrolledMessage = preview.uncontrolledItems.length > 0
+      ? ` ${preview.uncontrolledItems.length} SKU sin registro ni ubicación quedarán en el roll, sin restricción ni descuento de stock.`
+      : '';
+    const alert = await this.alertController.create({
+      header: isCorrection ? 'Corregir unidades del picking' : 'Cerrar picking',
+      message: `${this.getRollPickedSummary(rollName)} equivalen a ${preview.totalInventoryUnits} unidades controladas de inventario.${uncontrolledMessage} ${isCorrection ? 'Se descontará solamente la diferencia que quedó pendiente.' : `Después del cierre no se podrán agregar más productos a ${rollName}.`}`,
+      buttons: [
+        { text: 'Cancelar', role: 'cancel' },
+        { text: isCorrection ? 'Corregir inventario' : 'Cerrar y ajustar', role: 'confirm' }
+      ]
+    });
+    await alert.present();
+    const result = await alert.onDidDismiss();
+    if (result.role === 'confirm') await this.closeRoll(rollName, items);
+  }
+
+  private async closeRoll(rollName: string, items: PickingRollCloseItem[]): Promise<void> {
+    this.rollStatuses[rollName] = 'closing';
+    this.beginPickSync();
+
+    let closure: PickingRollClosure;
+    let wasAlreadyClosed = false;
+    let wasCorrected = false;
+    try {
+      const user = this.utilsSvc.getFromLocalStorage('user');
+      const result = await this.firebaseSvc.closePickingRoll({
+        groupCode: String(this.selectedLocalGroup.codigo || ''),
+        groupName: `${this.selectedLocalGroup.nombreCe || ''} - ${this.selectedLocalGroup.nombreProveedor || ''}`,
+        rollName,
+        items,
+        user
+      });
+      closure = result;
+      wasAlreadyClosed = result.result === 'already-closed';
+      wasCorrected = result.result === 'corrected';
+      this.rollClosures[rollName] = result;
+      this.rollStatuses[rollName] = 'closed';
+      this.updateDisplayedInventory(result.movements);
+    } catch (error: any) {
+      console.error('No se pudo cerrar el roll', error);
+      this.rollStatuses[rollName] = 'picking';
+      this.utilsSvc.presentToast({
+        message: error?.message || 'No se pudo cerrar el picking.',
+        color: 'danger', duration: 4500, position: 'middle'
+      });
+      this.endPickSync();
+      return;
+    }
+
+    try {
+      if (!closure.sheetsSynced || closure.sheetsSyncVersion < 2) {
+        await this.syncClosedRollWithSheets(closure, true);
+      }
+      this.utilsSvc.presentToast({
+        message: wasAlreadyClosed
+          ? `${rollName} ya estaba cerrado; no se descontó inventario nuevamente.`
+          : (wasCorrected
+            ? `${rollName} corregido. Se descontó la diferencia según sus unidades por caja.`
+            : `${rollName} cerrado. Inventario ajustado correctamente.${closure.uncontrolledItems.length > 0 ? ` ${closure.uncontrolledItems.length} SKU sin control de stock no fueron descontados.` : ''}`),
+        color: 'success', duration: 3500, position: 'middle'
+      });
+    } catch (error: any) {
+      console.error('El inventario se ajustó, pero Sheets quedó pendiente', error);
+      this.utilsSvc.presentToast({
+        message: `${rollName} quedó cerrado y el stock fue descontado. ${error?.message || 'Google Sheets quedó incompleto.'} Se reintentará al volver a abrir el pedido.`,
+        color: 'warning', duration: 6500, position: 'middle'
+      });
+    } finally {
+      this.endPickSync();
+      this.ensurePendingItemsUseOpenRoll();
+    }
+  }
+
+  private async syncClosedRollWithSheets(closure: PickingRollClosure, showProgress: boolean): Promise<void> {
+    if (closure.movements.length === 0 || (closure.sheetsSynced && closure.sheetsSyncVersion >= 2)) return;
+    if (showProgress) this.isSyncing = true;
+    await this.pickingRollSheetsSyncSvc.syncClosure(closure, this.GOOGLE_URL);
+
+    closure.sheetsSynced = true;
+    closure.sheetsSyncVersion = 2;
+    try {
+      await this.firebaseSvc.markPickingRollSheetsSynced(closure.closureId);
+    } catch (error) {
+      console.warn('El cierre llegó a Sheets, pero no se pudo guardar la marca de sincronización.', error);
+    }
+  }
+
+  private updateDisplayedInventory(movements: PickingRollMovement[]): void {
+    const stockBySap = new Map<string, number>();
+    movements.forEach(movement => stockBySap.set(this.normalizeSap(movement.sap), movement.newStock));
+    this.rawOrders.forEach(item => {
+      const stock = stockBySap.get(this.normalizeSap(item.articulo));
+      if (stock !== undefined && item.inventory) item.inventory.stock = stock;
+    });
   }
 
   // =========================================================================
@@ -269,9 +1000,19 @@ export class PedidosPage implements OnInit {
   }
 
   // CONFIRMAR PICKING DE UN ITEM
-  async confirmPickItem(item: any) {
+  confirmPickItem(item: any): void {
     const amountToPick = Number(this.pickedAmounts[item.rowIndex]);
     const rollSelected = this.selectedRolls[item.rowIndex] || 'Roll 1';
+
+    if (this.loadingRollStatuses) {
+      this.utilsSvc.presentToast({ message: 'Estamos verificando el estado de los rolls.', color: 'medium', duration: 1800, position: 'middle' });
+      return;
+    }
+
+    if (this.isRollClosed(rollSelected) || this.isRollClosing(rollSelected)) {
+      this.utilsSvc.presentToast({ message: `${rollSelected} ya está cerrado. Selecciona un roll en picking.`, color: 'warning', duration: 3000, position: 'middle' });
+      return;
+    }
 
     if (!amountToPick || amountToPick <= 0) {
       this.utilsSvc.presentToast({ message: 'Ingresa una cantidad válida mayor a 0', color: 'warning', duration: 2500, position: 'middle' });
@@ -283,13 +1024,110 @@ export class PedidosPage implements OnInit {
       return;
     }
 
-    const loading = await this.utilsSvc.loading();
-    await loading.present();
+    const previousRoll = item.roll;
+    const previousPickedAmount = item.ctdEntr;
 
+    // Actualiza la vista en el mismo ciclo del clic; la red queda en segundo plano.
+    item.roll = rollSelected;
+    item.ctdEntr = amountToPick;
+    this.ensureRollIsVisible(rollSelected);
+    this.beginPickSync();
+
+    void this.syncPickItem(item, amountToPick, rollSelected, previousRoll, previousPickedAmount, 'pick');
+  }
+
+  updatePickedItem(item: any): void {
+    const rollName = String(item.roll || '').trim();
+    const amountToPick = this.getEditedPickedAmount(item);
+
+    if (!this.canEditPickedItem(item, rollName)) return;
+
+    if (!Number.isInteger(amountToPick) || amountToPick <= 0) {
+      this.utilsSvc.presentToast({ message: 'La cantidad debe ser un número entero mayor a 0. Para quitar todo, usa Despickear.', color: 'warning', duration: 3000, position: 'middle' });
+      return;
+    }
+
+    if (amountToPick > Number(item.ctdReparto || 0)) {
+      this.utilsSvc.presentToast({ message: `No puedes superar las ${item.ctdReparto} ${item.ump || 'UN'} solicitadas.`, color: 'danger', duration: 3000, position: 'middle' });
+      return;
+    }
+
+    if (amountToPick === Number(item.ctdEntr || 0)) return;
+    this.applyPickedItemChange(item, amountToPick, rollName, 'edit');
+  }
+
+  async confirmUnpickItem(item: any): Promise<void> {
+    const rollName = String(item.roll || '').trim();
+    if (!this.canEditPickedItem(item, rollName)) return;
+
+    const alert = await this.alertController.create({
+      header: 'Despickear producto',
+      message: `¿Quieres quitar ${item.textoBreve} de ${rollName} y devolverlo a Pendientes?`,
+      buttons: [
+        { text: 'Cancelar', role: 'cancel' },
+        {
+          text: 'Sí, despickear',
+          role: 'destructive',
+          handler: () => this.applyPickedItemChange(item, 0, '', 'unpick')
+        }
+      ]
+    });
+
+    await alert.present();
+  }
+
+  private canEditPickedItem(item: any, rollName: string): boolean {
+    if (!rollName || this.loadingRollStatuses) {
+      this.utilsSvc.presentToast({ message: 'Estamos verificando el estado del roll.', color: 'medium', duration: 1800, position: 'middle' });
+      return false;
+    }
+
+    if (this.isRollClosed(rollName) || this.isRollClosing(rollName)) {
+      this.utilsSvc.presentToast({ message: `${rollName} está cerrado y ya no admite cambios.`, color: 'warning', duration: 2800, position: 'middle' });
+      return false;
+    }
+
+    if (this.isPickItemUpdating(item)) return false;
+    return true;
+  }
+
+  private applyPickedItemChange(
+    item: any,
+    amountToPick: number,
+    rollName: string,
+    operation: 'edit' | 'unpick'
+  ): void {
+    const rowIndex = Number(item.rowIndex);
+    const previousRoll = item.roll;
+    const previousPickedAmount = item.ctdEntr;
+
+    item.roll = rollName;
+    item.ctdEntr = amountToPick;
+    delete this.editedPickedAmounts[rowIndex];
+
+    if (operation === 'unpick') {
+      this.pickedAmounts[rowIndex] = Number(previousPickedAmount || item.ctdReparto || 1);
+      this.selectedRolls[rowIndex] = previousRoll;
+    }
+
+    this.updatingPickRows.add(rowIndex);
+    this.beginPickSync();
+    void this.syncPickItem(item, amountToPick, rollName, previousRoll, previousPickedAmount, operation);
+  }
+
+  private async syncPickItem(
+    item: any,
+    amountToPick: number,
+    rollSelected: string,
+    previousRoll: any,
+    previousPickedAmount: any,
+    operation: 'pick' | 'edit' | 'unpick'
+  ): Promise<void> {
+    let driveConfirmed = false;
     try {
       const { CapacitorHttp } = await import('@capacitor/core');
 
-      await CapacitorHttp.post({
+      const sheetResponse = await CapacitorHttp.post({
         url: this.GOOGLE_URL,
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         data: {
@@ -300,17 +1138,75 @@ export class PedidosPage implements OnInit {
         }
       });
 
+      if (sheetResponse.status < 200 || sheetResponse.status >= 300) {
+        throw new Error(`Google Sheets respondió HTTP ${sheetResponse.status}`);
+      }
+
+      const rawSheetData = typeof sheetResponse.data === 'string' ? sheetResponse.data.trim() : '';
+      const sheetData = rawSheetData.startsWith('{')
+        ? JSON.parse(rawSheetData)
+        : sheetResponse.data;
+      if (sheetData?.success === false) {
+        throw new Error(sheetData.message || 'Google Sheets rechazó el picking');
+      }
+      driveConfirmed = true;
+
+      const successMessage = operation === 'unpick'
+        ? 'Producto devuelto a Pendientes. No se realizó ningún ajuste de inventario.'
+        : operation === 'edit'
+          ? `Cantidad actualizada a ${amountToPick} ${item.ump || 'UN'} en ${rollSelected}.`
+          : (item.inventory
+            ? `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. El stock se ajustará al cerrar el picking.`
+            : (item.inventoryLookupCompleted
+              ? `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. SKU sin registro ni ubicación: no descontará stock.`
+              : `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. El inventario se verificará al cerrar.`));
+
       this.utilsSvc.presentToast({
-        message: `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}`,
+        message: successMessage,
         color: 'success', duration: 2500, position: 'middle'
       });
 
-      await this.fetchOrdersAndLocalesFromDrive();
     } catch (error: any) {
       console.error(error);
-      this.utilsSvc.presentToast({ message: 'Error de conexión al guardar en Drive', color: 'danger', duration: 3000, position: 'middle' });
+      if (!driveConfirmed) {
+        item.roll = previousRoll;
+        item.ctdEntr = previousPickedAmount;
+        this.utilsSvc.presentToast({
+          message: operation === 'unpick'
+            ? 'No se pudo despickear en Google Sheets. El producto permanece en el roll.'
+            : operation === 'edit'
+              ? 'No se pudo guardar el ajuste en Google Sheets. Se restauró la cantidad anterior.'
+              : 'No se pudo sincronizar con Drive. El producto volvió a pendientes.',
+          color: 'danger', duration: 3500, position: 'middle'
+        });
+      } else {
+        this.utilsSvc.presentToast({
+          message: 'El pickeo quedó guardado en Drive.',
+          color: 'warning', duration: 3500, position: 'middle'
+        });
+      }
     } finally {
-      loading.dismiss();
+      this.updatingPickRows.delete(Number(item.rowIndex));
+      this.endPickSync();
     }
+  }
+
+  private ensureRollIsVisible(rollName: string): void {
+    if (!this.activeRollsList.includes(rollName)) {
+      this.activeRollsList = [...this.activeRollsList, rollName]
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    }
+    if (!this.rollStatuses[rollName]) this.rollStatuses[rollName] = 'picking';
+    if (!this.selectedRollToInspect) this.selectedRollToInspect = rollName;
+  }
+
+  private beginPickSync(): void {
+    this.pendingPickSyncs += 1;
+    this.isSyncing = true;
+  }
+
+  private endPickSync(): void {
+    this.pendingPickSyncs = Math.max(0, this.pendingPickSyncs - 1);
+    this.isSyncing = this.pendingPickSyncs > 0;
   }
 }

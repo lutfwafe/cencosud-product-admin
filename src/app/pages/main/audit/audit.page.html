@@ -1,6 +1,9 @@
 <app-header title="Auditoría de Rack"></app-header>
 
-<ion-content class="ion-padding" style="--background: #f8fafc;">
+<ion-content class="ion-padding" style="--background: #f8fafc;" [scrollEvents]="true" (ionScroll)="onContentScroll($event)">
+  <ion-progress-bar *ngIf="loading || isSyncing" type="indeterminate" color="primary"
+    style="height: 3px; position: sticky; top: 0; z-index: 100;"></ion-progress-bar>
+
   <div style="max-width: 600px; margin: 0 auto;">
 
     <ion-card mode="ios"
@@ -11,6 +14,7 @@
         <ion-item lines="none" style="--background: #f1f5f9; border-radius: 10px;">
           <ion-icon slot="start" name="layers-outline" color="primary"></ion-icon>
           <ion-select [(ngModel)]="selectedRack" (ionChange)="filterByRack()" placeholder="Seleccionar Rack"
+            [disabled]="loading || !!loadError"
             interface="action-sheet" style="width: 100%; font-weight: bold;">
             <ion-select-option *ngFor="let rack of rackList" [value]="rack">{{ rack | uppercase }}</ion-select-option>
           </ion-select>
@@ -18,24 +22,39 @@
 
         <div *ngIf="loading"
           style="display: flex; align-items: center; gap: 10px; margin-top: 10px; color: var(--ion-color-medium); font-size: 0.8rem;">
-          <ion-spinner name="dots"></ion-spinner> Sincronizando Racks...
+          <ion-spinner name="dots"></ion-spinner> Cargando ubicaciones e inventario desde Google Sheets...
         </div>
       </ion-card-content>
     </ion-card>
 
-    <div *ngIf="selectedRack && productsInRack.length === 0" style="text-align: center; padding: 40px 20px;">
+    <ion-card *ngIf="loadError" mode="ios"
+      style="display: block; border-radius: 15px; margin-bottom: 20px; border: 1px solid #fecaca; background: #fff7f7;">
+      <ion-card-content style="text-align: center;">
+        <ion-icon name="cloud-offline-outline" color="danger" style="font-size: 38px;"></ion-icon>
+        <h3 style="margin: 8px 0; color: #991b1b; font-weight: 800;">No se pudo cargar Auditoría</h3>
+        <p style="color: #7f1d1d;">{{ loadError }}</p>
+        <ion-button fill="outline" color="danger" (click)="loadAuditData()">
+          <ion-icon slot="start" name="refresh-outline"></ion-icon>
+          Reintentar
+        </ion-button>
+      </ion-card-content>
+    </ion-card>
+
+    <div *ngIf="!loading && !loadError && selectedRack && productsInRack.length === 0"
+      style="text-align: center; padding: 40px 20px;">
       <ion-icon name="checkmark-done-circle-outline" style="font-size: 80px; color: #10b981; opacity: 0.5;"></ion-icon>
       <h3 style="color: var(--ion-color-dark); font-weight: bold;">Rack Vacío</h3>
       <p class="text-muted">No hay productos asignados al rack {{ selectedRack | uppercase }}.</p>
     </div>
 
-    <div *ngIf="productsInRack.length > 0">
+    <div *ngIf="!loadError && productsInRack.length > 0" style="display: block; width: 100%;">
       <h3 style="font-weight: 800; font-size: 1.1rem; color: #334155; margin-bottom: 15px;">
         Productos en {{ selectedRack | uppercase }} ({{ productsInRack.length }})
       </h3>
 
-      <ion-card *ngFor="let p of productsInRack" mode="ios"
-        style="border-radius: 15px; margin-bottom: 15px; border-left: 5px solid var(--ion-color-primary); background: white;">
+      <ion-card *ngFor="let p of productsInRack; trackBy: trackByProduct" mode="ios"
+        [attr.aria-busy]="isProductSyncing(p)"
+        style="display: block; opacity: 1; visibility: visible; border-radius: 15px; margin-bottom: 15px; border-left: 5px solid var(--ion-color-primary); background: white;">
 
         <ion-card-header style="padding-bottom: 5px;">
           <ion-card-title style="font-size: 1.1rem; font-weight: bold;">{{ p.name }}</ion-card-title>
@@ -51,7 +70,7 @@
             style="background: #f8fafc; padding: 12px 15px; border-radius: 12px; margin-bottom: 15px; border: 1px dashed #cbd5e1;">
             <div
               style="font-size: 0.75rem; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;">
-              Stock Teórico Sistema
+              Stock Teórico Google Sheets
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
@@ -77,7 +96,8 @@
             </div>
           </div>
 
-          <ion-segment [(ngModel)]="auditModes[p.id!]" mode="ios" style="margin-bottom: 15px; background: #f1f5f9;">
+          <ion-segment [(ngModel)]="auditModes[p.id!]" [disabled]="isProductSyncing(p)" mode="ios"
+            style="margin-bottom: 15px; background: #f1f5f9;">
             <ion-segment-button value="boxes">
               <ion-label style="font-weight: bold;">Cajas</ion-label>
             </ion-segment-button>
@@ -90,6 +110,7 @@
             <ion-icon [name]="auditModes[p.id!] === 'boxes' ? 'cube-outline' : 'scan-outline'" slot="start"
               color="medium"></ion-icon>
             <ion-input type="number" [(ngModel)]="physicalCounts[p.id!]"
+              [disabled]="isProductSyncing(p)"
               [placeholder]="auditModes[p.id!] === 'boxes' ? 'Ej: 5' : 'Ej: 60'"
               [label]="auditModes[p.id!] === 'boxes' ? 'Stock Físico (Cajas)' : 'Stock Físico (Unds)'"
               labelPlacement="floating" style="font-weight: bold; font-size: 1.1rem;" min="0"></ion-input>
@@ -104,9 +125,11 @@
           </div>
 
           <ion-button (click)="confirmAudit(p)" expand="block" mode="ios" color="primary"
-            [disabled]="getEquivalentUnits(p) === null" style="margin-top: 15px; --border-radius: 10px; height: 48px;">
-            Guardar Ajuste
-            <ion-icon slot="end" name="save-outline"></ion-icon>
+            [disabled]="getEquivalentUnits(p) === null || isProductSyncing(p)"
+            style="margin-top: 15px; --border-radius: 10px; height: 48px;">
+            {{ isProductSyncing(p) ? 'Guardando...' : 'Guardar Ajuste' }}
+            <ion-spinner *ngIf="isProductSyncing(p)" slot="end" name="dots"></ion-spinner>
+            <ion-icon *ngIf="!isProductSyncing(p)" slot="end" name="save-outline"></ion-icon>
           </ion-button>
         </ion-card-content>
 

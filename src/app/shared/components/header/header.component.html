@@ -1,5 +1,5 @@
 <ion-header class="ion-no-border">
-  <ion-toolbar color="primary">
+  <ion-toolbar class="app-toolbar">
 
     <ion-buttons slot="start">
       <ion-back-button *ngIf="backButton" [defaultHref]="backButton"></ion-back-button>
@@ -11,13 +11,16 @@
       <ion-menu-button *ngIf="!backButton && !isModal"></ion-menu-button>
     </ion-buttons>
 
-    <ion-title>
-      <strong>
-        {{ title }}
-      </strong>
-      <div class="admin">
-        Admin
-      </div>
+    <ion-title class="app-title">
+      <span class="brand-kicker">DarkStore</span>
+      <strong>{{ title }}</strong>
+      <small>{{ user()?.name || 'Centro de operaciones' }}</small>
     </ion-title>
+
+    <ion-buttons slot="end" *ngIf="!isModal">
+      <div class="user-avatar" [attr.aria-label]="user()?.name || 'DarkStore'">
+        {{ userInitial() }}
+      </div>
+    </ion-buttons>
   </ion-toolbar>
 </ion-header>

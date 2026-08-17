@@ -1,8 +1,15 @@
 import { Component, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { IonicModule } from '@ionic/angular';
-import { FirebaseService } from 'src/app/services/firebase';
+import { AlertController, IonicModule } from '@ionic/angular';
+import {
+  FirebaseService,
+  PickingRollClosure,
+  PickingRollCloseItem,
+  PickingRollConversionPreview,
+  PickingRollMovement,
+  PickingRollStatus
+} from 'src/app/services/firebase';
 import { Subscription } from 'rxjs';
 import Chart from 'chart.js/auto';
 import { addIcons } from 'ionicons';
@@ -10,20 +17,40 @@ import {
   searchOutline, cube, warning, person,
   trendingUp, arrowUp, arrowDown, downloadOutline, cloudUploadOutline,
   storefrontOutline, arrowBackOutline, checkmarkCircleOutline,
-  copyOutline, documentTextOutline, syncOutline
+  copyOutline, documentTextOutline, syncOutline, gridOutline,
+  fileTrayFullOutline, layersOutline, arrowForwardOutline,
+  chevronUpOutline, chevronDownOutline, peopleOutline,
+  personAddOutline, shieldCheckmarkOutline
 } from 'ionicons/icons';
 import { Product } from 'src/app/models/product.model';
+import { User, UserRole } from 'src/app/models/user.model';
+import { PickingRollSheetsSyncService } from 'src/app/services/picking-roll-sheets-sync.service';
+import { GoogleSheetsInventoryService } from 'src/app/services/google-sheets-inventory.service';
+
+type ManagedUser = Omit<User, 'role'> & {
+  documentId: string;
+  role?: UserRole | 'operator';
+};
+
+interface AdminPickingInventoryDetails {
+  location: string;
+  stock: number;
+  unitsPerBox: number | null;
+  hasAssignedLocation: boolean;
+}
 
 @Component({
   selector: 'app-admin-dashboard',
   templateUrl: './admin-dashboard.page.html',
-  styleUrls: ['./admin-dashboard.page.scss'],
   standalone: true,
   imports: [IonicModule, CommonModule, FormsModule]
 })
 export class AdminDashboardPage implements OnDestroy {
 
   firebaseSvc = inject(FirebaseService);
+  alertController = inject(AlertController);
+  pickingRollSheetsSyncSvc = inject(PickingRollSheetsSyncService);
+  private inventorySvc = inject(GoogleSheetsInventoryService);
 
   // Variables dinámicas del Dashboard
   totalStock: number = 0;
@@ -31,6 +58,22 @@ export class AdminDashboardPage implements OnDestroy {
   recentMovements: any[] = [];
   topOperator: string = 'Calculando...';
   topProduct: string = 'Calculando...';
+  activeSection: 'overview' | 'orders' | 'inventory' | 'users' = 'overview';
+  showUploadPanel: boolean = false;
+  inventorySearch: string = '';
+  dashboardMovements: any[] = [];
+
+  // Gestión de usuarios (solo administradores)
+  users: ManagedUser[] = [];
+  loadingUsers: boolean = false;
+  creatingUser: boolean = false;
+  updatingUserId: string = '';
+  newUser: { name: string; email: string; password: string; role: UserRole } = {
+    name: '',
+    email: '',
+    password: '',
+    role: 'movilizador'
+  };
 
   // 1. Carga masiva de Pedidos SAP a Drive
   rawSapText: string = '';
@@ -39,16 +82,24 @@ export class AdminDashboardPage implements OnDestroy {
 
   // 2. Consola de Pedidos y Rolls (Web)
   loadingOrders: boolean = false;
+  isSyncing: boolean = false;
   rawOrders: any[] = [];
   localesGroup: any[] = [];
   selectedLocalGroup: any = null;
   activeTabOrders: string = 'pendientes'; // 'pendientes' | 'rolls'
   activeRollsList: string[] = [];
   selectedRollToInspect: string = '';
+  rollStatuses: { [rollName: string]: PickingRollStatus } = {};
+  loadingRollStatuses: boolean = false;
+  private rollClosures: { [rollName: string]: PickingRollClosure } = {};
+  private rollStatusEpoch = 0;
 
   // Inputs locales por producto
   pickedAmounts: { [rowIndex: number]: number } = {};
   selectedRolls: { [rowIndex: number]: string } = {};
+  editedPickedAmounts: { [rowIndex: number]: number } = {};
+  private updatingPickRows = new Set<number>();
+  private pendingPickSyncs = 0;
   localDictionary: { [code: string]: string } = {};
 
   // Lista de inventario
@@ -56,36 +107,46 @@ export class AdminDashboardPage implements OnDestroy {
 
   chartInstance: any;
   private productsSub!: Subscription;
-  private movementsUnsub: any;
 
   constructor() {
     addIcons({
       searchOutline, cube, warning, person,
       trendingUp, arrowUp, arrowDown, downloadOutline, cloudUploadOutline,
       storefrontOutline, arrowBackOutline, checkmarkCircleOutline,
-      copyOutline, documentTextOutline, syncOutline
+      copyOutline, documentTextOutline, syncOutline, gridOutline,
+      fileTrayFullOutline, layersOutline, arrowForwardOutline,
+      chevronUpOutline, chevronDownOutline, peopleOutline,
+      personAddOutline, shieldCheckmarkOutline
     });
   }
 
   ionViewWillEnter() {
-    // Escuchar inventario en tiempo real
-    this.firebaseSvc.initProductsListener();
-    this.productsSub = this.firebaseSvc.products$.subscribe(products => {
+    // Stock, ubicación y códigos provienen exclusivamente de Google Sheets.
+    if (this.productsSub) this.productsSub.unsubscribe();
+    this.productsSub = this.inventorySvc.inventory$.subscribe(products => {
       this.products = products;
       this.totalStock = products.reduce((sum, p) => sum + Number(p.stock || 0), 0);
       this.lowStockItems = products.filter(p => Number(p.stock || 0) <= 10).length;
     });
+    void this.inventorySvc.loadInventory(true).catch(error => {
+      console.error('No se pudo cargar el inventario del Backoffice desde Google Sheets', error);
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: 'No se pudo actualizar el inventario desde Google Sheets.',
+        color: 'danger', duration: 3500, position: 'middle'
+      });
+    });
 
-    // Escuchar movimientos
-    this.loadMovements();
+    // El historial del dashboard también se obtiene desde Google Sheets.
+    void this.loadMovements();
 
     // Cargar pedidos y locales desde Drive
     this.fetchOrdersAndLocalesFromDrive();
+
+    if (this.isAdmin) void this.loadUsers();
   }
 
   ionViewWillLeave() {
     if (this.productsSub) this.productsSub.unsubscribe();
-    if (this.movementsUnsub) this.movementsUnsub();
     if (this.chartInstance) this.chartInstance.destroy();
   }
 
@@ -93,17 +154,228 @@ export class AdminDashboardPage implements OnDestroy {
     this.ionViewWillLeave();
   }
 
-  loadMovements() {
+  async loadMovements(): Promise<void> {
     const thirtyDaysAgo = Date.now() - (30 * 24 * 60 * 60 * 1000);
+    try {
+      const { CapacitorHttp } = await import('@capacitor/core');
+      const response = await CapacitorHttp.get({ url: this.GOOGLE_URL });
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`HTTP ${response.status}`);
+      }
 
-    this.movementsUnsub = this.firebaseSvc.getRecentMovementsRealTime(thirtyDaysAgo, (snapshot) => {
-      let allMovements = snapshot.docs.map((doc: any) => doc.data());
+      const responseData = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
+      const allMovements = Array.isArray(responseData)
+        ? responseData
+        : Array.isArray(responseData?.movements)
+          ? responseData.movements
+          : [];
+      const recentMovements = allMovements
+        .map((movement: any) => ({ ...movement, date: this.toMovementTimestamp(movement.date) }))
+        .filter((movement: any) => this.toMovementTimestamp(movement.date) >= thirtyDaysAgo)
+        .sort((a: any, b: any) => this.toMovementTimestamp(b.date) - this.toMovementTimestamp(a.date));
 
-      this.recentMovements = allMovements.slice(0, 5);
-      this.calculateTopStats(allMovements);
-      this.generateChart(allMovements);
+      this.dashboardMovements = recentMovements;
+      this.recentMovements = recentMovements.slice(0, 5);
+      this.calculateTopStats(recentMovements);
+      this.generateChart(recentMovements);
+    } catch (error) {
+      console.error('Error cargando movimientos desde Google Sheets', error);
+      this.dashboardMovements = [];
+      this.recentMovements = [];
+      this.calculateTopStats([]);
+    }
+  }
 
-    }, (err) => console.error("Error cargando movimientos en vivo", err));
+  private toMovementTimestamp(value: unknown): number {
+    const numericValue = Number(value);
+    if (Number.isFinite(numericValue) && String(value ?? '').trim() !== '') return numericValue;
+    const parsedDate = Date.parse(String(value ?? ''));
+    return Number.isFinite(parsedDate) ? parsedDate : 0;
+  }
+
+  get pendingOrdersCount(): number {
+    return this.localesGroup.reduce((total, local) => total + this.getPendingItemsCount(local.items || []), 0);
+  }
+
+  get filteredProducts(): Product[] {
+    const query = this.inventorySearch.trim().toLowerCase();
+    if (!query) return this.products;
+    return this.products.filter(product =>
+      product.name?.toLowerCase().includes(query) ||
+      String(product.sap || '').toLowerCase().includes(query) ||
+      String(product.ean || '').toLowerCase().includes(query) ||
+      String(product.dun14 || '').toLowerCase().includes(query) ||
+      product.location?.toLowerCase().includes(query)
+    );
+  }
+
+  switchSection(section: 'overview' | 'orders' | 'inventory' | 'users') {
+    if (section === 'users' && !this.isAdmin) return;
+    this.activeSection = section;
+    if (section === 'overview') {
+      setTimeout(() => this.generateChart(this.dashboardMovements));
+    }
+    if (section === 'users' && this.users.length === 0) void this.loadUsers();
+  }
+
+  get isAdmin(): boolean {
+    const user = this.firebaseSvc.utilsSvc.getFromLocalStorage('user') as User | null;
+    return user?.role === 'admin';
+  }
+
+  get currentUserUid(): string {
+    const user = this.firebaseSvc.utilsSvc.getFromLocalStorage('user') as User | null;
+    return user?.uid || '';
+  }
+
+  isPositiveMovement(movement: any): boolean {
+    return movement.type === 'inbound' || movement.type === 'ajuste_positivo';
+  }
+
+  getOrderProgress(items: any[]): number {
+    if (!items?.length) return 0;
+    return Math.round(((items.length - this.getPendingItemsCount(items)) / items.length) * 100);
+  }
+
+  async loadUsers(): Promise<void> {
+    if (!this.ensureAdmin()) return;
+
+    this.loadingUsers = true;
+    try {
+      const snapshot = await this.firebaseSvc.getManagedUsers();
+      this.users = snapshot.docs
+        .map(userDoc => {
+          const data = userDoc.data() as Partial<User> & { role?: UserRole | 'operator' };
+          return {
+            documentId: userDoc.id,
+            uid: data.uid || userDoc.id,
+            email: data.email || '',
+            name: data.name || data.email?.split('@')[0] || 'Usuario sin nombre',
+            role: data.role
+          } as ManagedUser;
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+    } catch (error: any) {
+      console.error(error);
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: error.message || 'No se pudieron cargar los usuarios.',
+        color: 'danger', duration: 3000, position: 'middle'
+      });
+    } finally {
+      this.loadingUsers = false;
+    }
+  }
+
+  async createUser(): Promise<void> {
+    if (!this.ensureAdmin() || this.creatingUser) return;
+
+    const name = this.newUser.name.trim();
+    const email = this.newUser.email.trim();
+    if (!name || !email || this.newUser.password.length < 6) {
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: 'Completa nombre, correo y una contraseña de al menos 6 caracteres.',
+        color: 'warning', duration: 3000, position: 'middle'
+      });
+      return;
+    }
+
+    this.creatingUser = true;
+    try {
+      const createdUser = await this.firebaseSvc.createManagedUser({
+        name,
+        email,
+        password: this.newUser.password,
+        role: this.newUser.role
+      });
+      this.users = [
+        ...this.users,
+        { ...createdUser, documentId: createdUser.uid }
+      ].sort((a, b) => a.name.localeCompare(b.name));
+      this.newUser = { name: '', email: '', password: '', role: 'movilizador' };
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: `Usuario ${createdUser.name} creado correctamente.`,
+        color: 'success', duration: 3000, position: 'middle'
+      });
+    } catch (error: any) {
+      console.error(error);
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: this.getUserManagementError(error),
+        color: 'danger', duration: 3500, position: 'middle'
+      });
+    } finally {
+      this.creatingUser = false;
+    }
+  }
+
+  async updateUserRole(user: ManagedUser, event: Event): Promise<void> {
+    if (!this.ensureAdmin()) return;
+
+    const select = event.target as HTMLSelectElement;
+    const role = select.value as UserRole;
+    if (!['admin', 'backoffice', 'movilizador'].includes(role)) return;
+
+    const currentUser = this.firebaseSvc.utilsSvc.getFromLocalStorage('user') as User | null;
+    if (user.uid === currentUser?.uid) {
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: 'No puedes cambiar tu propio rol desde esta sesión.',
+        color: 'warning', duration: 3000, position: 'middle'
+      });
+      select.value = this.getManagedRole(user.role);
+      return;
+    }
+
+    const previousRole = user.role;
+    this.updatingUserId = user.documentId;
+    try {
+      await this.firebaseSvc.updateManagedUserRole(user.documentId, role);
+      user.role = role;
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: `Rol de ${user.name} actualizado a ${this.getRoleLabel(role)}.`,
+        color: 'success', duration: 2500, position: 'middle'
+      });
+    } catch (error: any) {
+      user.role = previousRole;
+      select.value = this.getManagedRole(previousRole);
+      console.error(error);
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: error.message || 'No se pudo actualizar el rol.',
+        color: 'danger', duration: 3000, position: 'middle'
+      });
+    } finally {
+      this.updatingUserId = '';
+    }
+  }
+
+  getManagedRole(role: ManagedUser['role']): UserRole | '' {
+    return role === 'admin' || role === 'backoffice' || role === 'movilizador' ? role : '';
+  }
+
+  getRoleLabel(role: ManagedUser['role']): string {
+    const labels: Record<string, string> = {
+      admin: 'Administrador',
+      backoffice: 'Backoffice',
+      movilizador: 'Movilizador',
+      operator: 'Rol legado'
+    };
+    return role ? labels[role] || 'Sin rol' : 'Sin rol';
+  }
+
+  private ensureAdmin(): boolean {
+    if (this.isAdmin) return true;
+    this.firebaseSvc.utilsSvc.presentToast({
+      message: 'Solo un administrador puede gestionar usuarios.',
+      color: 'danger', duration: 3000, position: 'middle'
+    });
+    return false;
+  }
+
+  private getUserManagementError(error: any): string {
+    const messages: Record<string, string> = {
+      'auth/email-already-in-use': 'Ya existe un usuario con ese correo.',
+      'auth/invalid-email': 'El correo ingresado no es válido.',
+      'auth/weak-password': 'La contraseña debe tener al menos 6 caracteres.'
+    };
+    return messages[error?.code] || error?.message || 'No se pudo crear el usuario.';
   }
 
   calculateTopStats(movements: any[]) {
@@ -153,15 +425,15 @@ export class AdminDashboardPage implements OnDestroy {
 
       let sumIn = 0; let sumOut = 0;
       movsDelDia.forEach((m: any) => {
-        if (m.type === 'inbound') sumIn += m.amount;
-        if (m.type === 'outbound') sumOut += m.amount;
+        if (this.isPositiveMovement(m)) sumIn += Number(m.amount || 0);
+        if (!this.isPositiveMovement(m)) sumOut += Number(m.amount || 0);
       });
 
       inData.push(sumIn);
       outData.push(sumOut);
     }
 
-    Chart.defaults.color = 'rgba(255, 255, 255, 0.7)';
+    Chart.defaults.color = '#718096';
 
     this.chartInstance = new Chart(canvas, {
       type: 'line',
@@ -170,13 +442,13 @@ export class AdminDashboardPage implements OnDestroy {
         datasets: [
           {
             label: 'Recepción (+)', data: inData,
-            borderColor: '#4ade80', backgroundColor: 'rgba(74, 222, 128, 0.1)',
-            fill: true, tension: 0.4, borderWidth: 2
+            borderColor: '#14b88a', backgroundColor: 'rgba(20, 184, 138, 0.08)',
+            fill: true, tension: 0.4, borderWidth: 2.5, pointRadius: 2, pointHoverRadius: 5
           },
           {
             label: 'Picking (-)', data: outData,
-            borderColor: '#f87171', backgroundColor: 'rgba(248, 113, 113, 0.1)',
-            fill: true, tension: 0.4, borderWidth: 2
+            borderColor: '#f05a67', backgroundColor: 'rgba(240, 90, 103, 0.06)',
+            fill: true, tension: 0.4, borderWidth: 2.5, pointRadius: 2, pointHoverRadius: 5
           }
         ]
       },
@@ -184,8 +456,8 @@ export class AdminDashboardPage implements OnDestroy {
         responsive: true, maintainAspectRatio: false,
         plugins: { legend: { display: false } },
         scales: {
-          y: { grid: { color: 'rgba(255, 255, 255, 0.1)' } },
-          x: { grid: { display: false } }
+          y: { beginAtZero: true, border: { display: false }, grid: { color: 'rgba(148, 163, 184, 0.16)' }, ticks: { precision: 0 } },
+          x: { border: { display: false }, grid: { display: false } }
         }
       }
     });
@@ -317,12 +589,46 @@ export class AdminDashboardPage implements OnDestroy {
         console.warn('Error al cargar locales de Drive', e);
       }
 
-      // 2. Cargar pedidos
-      const response = await CapacitorHttp.get({
-        url: `${this.GOOGLE_URL}?action=getOrders`
-      });
+      // 2. Cargar pedidos y el maestro de inventario de Google Sheets.
+      const [response, inventoryResponse] = await Promise.all([
+        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getOrders` }),
+        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getInventory` }).catch(error => {
+          console.warn('No se pudo verificar el maestro de inventario de Google Sheets.', error);
+          return null;
+        })
+      ]);
       const data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
-      this.rawOrders = data || [];
+      const inventoryData = inventoryResponse
+        ? (typeof inventoryResponse.data === 'string' ? JSON.parse(inventoryResponse.data) : inventoryResponse.data)
+        : null;
+      const inventoryLookupCompleted = Array.isArray(inventoryData);
+      const inventoryBySap = new Map<string, AdminPickingInventoryDetails>();
+
+      if (Array.isArray(inventoryData)) {
+        inventoryData.forEach((inventoryItem: any) => {
+          const sap = this.normalizeSap(inventoryItem.sap ?? inventoryItem.articulo);
+          if (!sap) return;
+          const location = String(inventoryItem.location ?? inventoryItem.ubicacion ?? '').trim();
+          const rawUnitsPerBox = inventoryItem.unitsPerBox ?? inventoryItem.units_per_box ??
+            inventoryItem.unidadesPorCaja ?? inventoryItem.unidades_por_caja ?? inventoryItem.factorCaja;
+          const unitsPerBox = Number(rawUnitsPerBox);
+          const stock = Number(inventoryItem.stock);
+          inventoryBySap.set(sap, {
+            location,
+            stock: Number.isFinite(stock) ? stock : 0,
+            unitsPerBox: Number.isFinite(unitsPerBox) && unitsPerBox > 0 ? unitsPerBox : null,
+            hasAssignedLocation: this.isAssignedInventoryLocation(location)
+          });
+        });
+      }
+
+      const latestOrderVersions = Array.isArray(data) ? this.getLatestOrderVersions(data) : [];
+      this.rawOrders = latestOrderVersions
+        .map((item: any) => ({
+          ...item,
+          inventory: inventoryBySap.get(this.normalizeSap(item.articulo)) || null,
+          inventoryLookupCompleted
+        }));
 
       this.rawOrders.forEach(item => {
         if (!this.pickedAmounts[item.rowIndex]) {
@@ -377,6 +683,9 @@ export class AdminDashboardPage implements OnDestroy {
   selectLocal(localGroup: any) {
     this.selectedLocalGroup = localGroup;
     this.activeTabOrders = 'pendientes';
+    this.selectedRollToInspect = '';
+    this.rollStatuses = {};
+    this.rollClosures = {};
     this.updateActiveRollsForSelectedLocal();
   }
 
@@ -406,19 +715,21 @@ export class AdminDashboardPage implements OnDestroy {
     if (!this.selectedRollToInspect && this.activeRollsList.length > 0) {
       this.selectedRollToInspect = this.activeRollsList[0];
     }
+
+    void this.loadRollStatuses();
   }
 
   onRollSelectChange(rowIndex: number, event: any) {
     const value = event.target ? event.target.value : event.detail?.value;
 
     if (value === 'NEW_ROLL') {
-      const nextNum = this.activeRollsList.length + 1;
-      const newRollName = `Roll ${nextNum}`;
+      const newRollName = this.getNextRollName();
 
       if (!this.activeRollsList.includes(newRollName)) {
         this.activeRollsList.push(newRollName);
       }
 
+      this.rollStatuses[newRollName] = 'picking';
       this.selectedRolls[rowIndex] = newRollName;
       this.firebaseSvc.utilsSvc.presentToast({
         message: `Se ha creado el ${newRollName}`,
@@ -446,6 +757,318 @@ export class AdminDashboardPage implements OnDestroy {
 
   getRollTotalUnits(rollName: string): number {
     return this.getItemsInRoll(rollName).reduce((sum, item) => sum + Number(item.ctdEntr || 0), 0);
+  }
+
+  getRollPickedSummary(rollName: string): string {
+    const totals = new Map<string, number>();
+    this.getItemsInRoll(rollName).forEach(item => {
+      const unit = String(item.ump || 'UN').trim().toUpperCase();
+      totals.set(unit, (totals.get(unit) || 0) + Number(item.ctdEntr || 0));
+    });
+    return Array.from(totals.entries()).map(([unit, amount]) => `${amount} ${unit}`).join(' · ');
+  }
+
+  getEditedPickedAmount(item: any): number {
+    const rowIndex = Number(item.rowIndex);
+    const editedAmount = this.editedPickedAmounts[rowIndex];
+    return Number.isFinite(editedAmount) ? editedAmount : Number(item.ctdEntr || 0);
+  }
+
+  setEditedPickedAmount(item: any, value: unknown): void {
+    const parsedValue = Number(value);
+    if (!Number.isFinite(parsedValue)) return;
+    this.editedPickedAmounts[Number(item.rowIndex)] = Math.trunc(parsedValue);
+  }
+
+  adjustEditedPickedAmount(item: any, delta: number): void {
+    const requestedAmount = Math.max(1, Number(item.ctdReparto || 1));
+    const nextAmount = Math.min(requestedAmount, Math.max(1, this.getEditedPickedAmount(item) + delta));
+    this.editedPickedAmounts[Number(item.rowIndex)] = nextAmount;
+  }
+
+  hasEditedPickedAmount(item: any): boolean {
+    return this.getEditedPickedAmount(item) !== Number(item.ctdEntr || 0);
+  }
+
+  isPickItemUpdating(item: any): boolean {
+    return this.updatingPickRows.has(Number(item.rowIndex));
+  }
+
+  isRollClosed(rollName: string): boolean {
+    return this.rollStatuses[rollName] === 'closed';
+  }
+
+  isRollClosing(rollName: string): boolean {
+    return this.rollStatuses[rollName] === 'closing';
+  }
+
+  getRollStatusLabel(rollName: string): string {
+    if (this.requiresRollUnitCorrection(rollName)) return 'Requiere ajuste U/M';
+    if (this.isRollClosed(rollName)) return 'Cerrado';
+    if (this.isRollClosing(rollName)) return 'Cerrando…';
+    return 'En picking';
+  }
+
+  requiresRollUnitCorrection(rollName: string): boolean {
+    return this.rollClosures[rollName]?.requiresUnitConversion === true;
+  }
+
+  private async loadRollStatuses(): Promise<void> {
+    if (!this.selectedLocalGroup) return;
+
+    const epoch = ++this.rollStatusEpoch;
+    const groupCode = String(this.selectedLocalGroup.codigo || '');
+    const rolls = [...this.activeRollsList];
+    this.loadingRollStatuses = true;
+    rolls.forEach(rollName => {
+      if (!this.rollStatuses[rollName]) this.rollStatuses[rollName] = 'picking';
+    });
+
+    const closures = await Promise.all(rolls.map(async rollName => {
+      const items = this.getRollCloseItems(rollName);
+      if (items.length === 0) {
+        return { rollName, closure: null as PickingRollClosure | null };
+      }
+      try {
+        const closure = await this.firebaseSvc.getPickingRollClosure(groupCode, rollName, items);
+        return { rollName, closure };
+      } catch (error) {
+        console.warn(`No se pudo consultar el estado de ${rollName}`, error);
+        return { rollName, closure: null as PickingRollClosure | null };
+      }
+    }));
+
+    if (epoch !== this.rollStatusEpoch || groupCode !== String(this.selectedLocalGroup?.codigo || '')) return;
+
+    closures.forEach(({ rollName, closure }) => {
+      if (!closure) return;
+      this.rollClosures[rollName] = closure;
+      this.rollStatuses[rollName] = closure.status;
+      if (closure.status === 'closed' && (!closure.sheetsSynced || closure.sheetsSyncVersion < 2) && closure.movements.length > 0) {
+        void this.syncClosedRollWithSheets(closure).catch(error => {
+          console.warn(`La sincronización pendiente de ${rollName} todavía no pudo completarse.`, error);
+        });
+      }
+    });
+    this.loadingRollStatuses = false;
+    this.ensurePendingItemsUseOpenRoll();
+  }
+
+  private ensurePendingItemsUseOpenRoll(): void {
+    if (!this.selectedLocalGroup) return;
+    const pendingItems = this.getPendingItems(this.selectedLocalGroup.items);
+    if (pendingItems.length === 0) return;
+
+    let openRoll = this.activeRollsList.find(rollName => !this.isRollClosed(rollName));
+    if (!openRoll) {
+      openRoll = this.getNextRollName();
+      this.activeRollsList.push(openRoll);
+      this.rollStatuses[openRoll] = 'picking';
+    }
+
+    pendingItems.forEach(item => {
+      const selected = this.selectedRolls[item.rowIndex];
+      if (!selected || this.isRollClosed(selected)) this.selectedRolls[item.rowIndex] = openRoll!;
+    });
+  }
+
+  private getNextRollName(): string {
+    let number = 1;
+    while (this.activeRollsList.includes(`Roll ${number}`)) number += 1;
+    return `Roll ${number}`;
+  }
+
+  private getRollCloseItems(rollName: string): PickingRollCloseItem[] {
+    return this.getItemsInRoll(rollName).map(item => ({
+      rowIndex: item.rowIndex,
+      sap: item.articulo,
+      amount: Number(item.ctdEntr || 0),
+      productName: item.textoBreve,
+      location: item.inventory?.location,
+      documentNumber: item.docCompra,
+      unitOfMeasure: item.ump,
+      unitsPerBox: item.inventory?.unitsPerBox || undefined,
+      stock: item.inventory?.stock,
+      inventoryRegistered: item.inventory ? true : (item.inventoryLookupCompleted ? false : undefined),
+      hasAssignedLocation: item.inventory?.hasAssignedLocation === true
+    }));
+  }
+
+  async confirmCloseRoll(rollName: string): Promise<void> {
+    if (!rollName || (this.isRollClosed(rollName) && !this.requiresRollUnitCorrection(rollName)) || this.isRollClosing(rollName)) return;
+    if (this.loadingRollStatuses || this.pendingPickSyncs > 0) {
+      this.firebaseSvc.utilsSvc.presentToast({ message: 'Espera a que terminen los pickeos pendientes antes de cerrar el roll.', color: 'warning', duration: 2800, position: 'middle' });
+      return;
+    }
+    const items = this.getRollCloseItems(rollName);
+    if (items.length === 0) {
+      this.firebaseSvc.utilsSvc.presentToast({ message: 'El roll todavía no contiene productos.', color: 'warning', duration: 2500, position: 'middle' });
+      return;
+    }
+
+    let preview: PickingRollConversionPreview;
+    try {
+      preview = await this.firebaseSvc.getPickingRollConversionPreview(items);
+    } catch (error: any) {
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: error?.message || 'No se pudo calcular la equivalencia de unidades.',
+        color: 'danger', duration: 4500, position: 'middle'
+      });
+      return;
+    }
+
+    const isCorrection = this.requiresRollUnitCorrection(rollName);
+    const uncontrolledMessage = preview.uncontrolledItems.length > 0
+      ? ` ${preview.uncontrolledItems.length} SKU sin registro ni ubicación quedarán en el roll, sin restricción ni descuento de stock.`
+      : '';
+    const alert = await this.alertController.create({
+      header: isCorrection ? 'Corregir unidades del picking' : 'Cerrar picking',
+      message: `${this.getRollPickedSummary(rollName)} equivalen a ${preview.totalInventoryUnits} unidades controladas de inventario.${uncontrolledMessage} ${isCorrection ? 'Se descontará solamente la diferencia que quedó pendiente.' : `Después del cierre no se podrán agregar más productos a ${rollName}.`}`,
+      buttons: [
+        { text: 'Cancelar', role: 'cancel' },
+        { text: isCorrection ? 'Corregir inventario' : 'Cerrar y ajustar', role: 'confirm' }
+      ]
+    });
+    await alert.present();
+    const result = await alert.onDidDismiss();
+    if (result.role === 'confirm') await this.closeRoll(rollName, items);
+  }
+
+  private async closeRoll(rollName: string, items: PickingRollCloseItem[]): Promise<void> {
+    this.rollStatuses[rollName] = 'closing';
+    this.beginPickSync();
+
+    let closure: PickingRollClosure;
+    let wasAlreadyClosed = false;
+    let wasCorrected = false;
+    try {
+      const user = this.firebaseSvc.utilsSvc.getFromLocalStorage('user');
+      const result = await this.firebaseSvc.closePickingRoll({
+        groupCode: String(this.selectedLocalGroup.codigo || ''),
+        groupName: `${this.selectedLocalGroup.nombreCe || ''} - ${this.selectedLocalGroup.nombreProveedor || ''}`,
+        rollName,
+        items,
+        user
+      });
+      closure = result;
+      wasAlreadyClosed = result.result === 'already-closed';
+      wasCorrected = result.result === 'corrected';
+      this.rollClosures[rollName] = result;
+      this.rollStatuses[rollName] = 'closed';
+      this.updateDisplayedInventory(result.movements);
+    } catch (error: any) {
+      console.error('No se pudo cerrar el roll', error);
+      this.rollStatuses[rollName] = 'picking';
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: error?.message || 'No se pudo cerrar el picking.',
+        color: 'danger', duration: 4500, position: 'middle'
+      });
+      this.endPickSync();
+      return;
+    }
+
+    try {
+      if (!closure.sheetsSynced || closure.sheetsSyncVersion < 2) {
+        await this.syncClosedRollWithSheets(closure);
+      }
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: wasAlreadyClosed
+          ? `${rollName} ya estaba cerrado; no se descontó inventario nuevamente.`
+          : (wasCorrected
+            ? `${rollName} corregido. Se descontó la diferencia según sus unidades por caja.`
+            : `${rollName} cerrado. Inventario ajustado correctamente.${closure.uncontrolledItems.length > 0 ? ` ${closure.uncontrolledItems.length} SKU sin control de stock no fueron descontados.` : ''}`),
+        color: 'success', duration: 3500, position: 'middle'
+      });
+    } catch (error: any) {
+      console.error('El inventario se ajustó, pero Sheets quedó pendiente', error);
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: `${rollName} quedó cerrado y el stock fue descontado. ${error?.message || 'Google Sheets quedó incompleto.'} Se reintentará al volver a abrir el pedido.`,
+        color: 'warning', duration: 6500, position: 'middle'
+      });
+    } finally {
+      this.endPickSync();
+      this.ensurePendingItemsUseOpenRoll();
+    }
+  }
+
+  private async syncClosedRollWithSheets(closure: PickingRollClosure): Promise<void> {
+    if (closure.movements.length === 0 || (closure.sheetsSynced && closure.sheetsSyncVersion >= 2)) return;
+    await this.pickingRollSheetsSyncSvc.syncClosure(closure, this.GOOGLE_URL);
+
+    closure.sheetsSynced = true;
+    closure.sheetsSyncVersion = 2;
+    try {
+      await this.firebaseSvc.markPickingRollSheetsSynced(closure.closureId);
+    } catch (error) {
+      console.warn('El cierre llegó a Sheets, pero no se pudo guardar la marca de sincronización.', error);
+    }
+  }
+
+  private updateDisplayedInventory(movements: PickingRollMovement[]): void {
+    const stockBySap = new Map<string, number>();
+    movements.forEach(movement => stockBySap.set(this.normalizeSap(movement.sap), movement.newStock));
+    this.products.forEach(product => {
+      const stock = stockBySap.get(this.normalizeSap(product.sap));
+      if (stock !== undefined) product.stock = stock;
+    });
+  }
+
+  private normalizeSap(value: unknown): string {
+    const raw = String(value ?? '').trim().toUpperCase();
+    if (!raw) return '';
+    return raw.replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
+  }
+
+  private getLatestOrderVersions(orders: any[]): any[] {
+    const latestByLine = new Map<string, { item: any; version: number; order: number }>();
+
+    (orders || []).forEach((item, index) => {
+      const key = this.getOrderLineKey(item, index);
+      const rowIndex = Number(item?.rowIndex);
+      const version = Number.isFinite(rowIndex) ? rowIndex : index;
+      const current = latestByLine.get(key);
+
+      if (!current || version >= current.version) {
+        latestByLine.set(key, {
+          item,
+          version,
+          order: current?.order ?? index
+        });
+      }
+    });
+
+    return Array.from(latestByLine.values())
+      .sort((a, b) => a.order - b.order)
+      .map(entry => entry.item);
+  }
+
+  private getOrderLineKey(item: any, fallbackIndex: number): string {
+    const documentNumber = String(item?.docCompra ?? '').trim().toUpperCase();
+    const position = String(item?.pos ?? '').trim().toUpperCase();
+    const sap = this.normalizeSap(item?.articulo);
+    if (!documentNumber || !position || !sap) {
+      return `row:${String(item?.rowIndex ?? fallbackIndex)}`;
+    }
+
+    return [
+      documentNumber,
+      position,
+      sap,
+      String(item?.ce ?? '').trim().toUpperCase(),
+      String(item?.proveedor ?? '').trim().toUpperCase()
+    ].join('|');
+  }
+
+  private isAssignedInventoryLocation(value: unknown): boolean {
+    const location = String(value ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase();
+    if (!location) return false;
+    return !['n/a', 'na', 'null', 'undefined', 'pendiente', 'por asignar', 'sin rack'].includes(location) &&
+      !['sin asignar', 'sin assignar', 'sin ubicacion', 'no asignado', 'no asignada']
+        .some(prefix => location.startsWith(prefix));
   }
 
   // =========================================================================
@@ -508,9 +1131,19 @@ export class AdminDashboardPage implements OnDestroy {
   }
 
   // CONFIRMAR PICKING DE UN ITEM
-  async confirmPickItem(item: any) {
+  confirmPickItem(item: any): void {
     const amountToPick = Number(this.pickedAmounts[item.rowIndex]);
     const rollSelected = this.selectedRolls[item.rowIndex] || 'Roll 1';
+
+    if (this.loadingRollStatuses) {
+      this.firebaseSvc.utilsSvc.presentToast({ message: 'Estamos verificando el estado de los rolls.', color: 'medium', duration: 1800, position: 'middle' });
+      return;
+    }
+
+    if (this.isRollClosed(rollSelected) || this.isRollClosing(rollSelected)) {
+      this.firebaseSvc.utilsSvc.presentToast({ message: `${rollSelected} ya está cerrado. Selecciona un roll en picking.`, color: 'warning', duration: 3000, position: 'middle' });
+      return;
+    }
 
     if (!amountToPick || amountToPick <= 0) {
       this.firebaseSvc.utilsSvc.presentToast({ message: 'Ingresa una cantidad válida mayor a 0', color: 'warning', duration: 2500, position: 'middle' });
@@ -522,13 +1155,110 @@ export class AdminDashboardPage implements OnDestroy {
       return;
     }
 
-    const loading = await this.firebaseSvc.utilsSvc.loading();
-    await loading.present();
+    const previousRoll = item.roll;
+    const previousPickedAmount = item.ctdEntr;
 
+    // Actualiza la vista en el mismo ciclo del clic; la red queda en segundo plano.
+    item.roll = rollSelected;
+    item.ctdEntr = amountToPick;
+    this.ensureRollIsVisible(rollSelected);
+    this.beginPickSync();
+
+    void this.syncPickItem(item, amountToPick, rollSelected, previousRoll, previousPickedAmount, 'pick');
+  }
+
+  updatePickedItem(item: any): void {
+    const rollName = String(item.roll || '').trim();
+    const amountToPick = this.getEditedPickedAmount(item);
+
+    if (!this.canEditPickedItem(item, rollName)) return;
+
+    if (!Number.isInteger(amountToPick) || amountToPick <= 0) {
+      this.firebaseSvc.utilsSvc.presentToast({ message: 'La cantidad debe ser un número entero mayor a 0. Para quitar todo, usa Despickear.', color: 'warning', duration: 3000, position: 'middle' });
+      return;
+    }
+
+    if (amountToPick > Number(item.ctdReparto || 0)) {
+      this.firebaseSvc.utilsSvc.presentToast({ message: `No puedes superar las ${item.ctdReparto} ${item.ump || 'UN'} solicitadas.`, color: 'danger', duration: 3000, position: 'middle' });
+      return;
+    }
+
+    if (amountToPick === Number(item.ctdEntr || 0)) return;
+    this.applyPickedItemChange(item, amountToPick, rollName, 'edit');
+  }
+
+  async confirmUnpickItem(item: any): Promise<void> {
+    const rollName = String(item.roll || '').trim();
+    if (!this.canEditPickedItem(item, rollName)) return;
+
+    const alert = await this.alertController.create({
+      header: 'Despickear producto',
+      message: `¿Quieres quitar ${item.textoBreve} de ${rollName} y devolverlo a Pendientes?`,
+      buttons: [
+        { text: 'Cancelar', role: 'cancel' },
+        {
+          text: 'Sí, despickear',
+          role: 'destructive',
+          handler: () => this.applyPickedItemChange(item, 0, '', 'unpick')
+        }
+      ]
+    });
+
+    await alert.present();
+  }
+
+  private canEditPickedItem(item: any, rollName: string): boolean {
+    if (!rollName || this.loadingRollStatuses) {
+      this.firebaseSvc.utilsSvc.presentToast({ message: 'Estamos verificando el estado del roll.', color: 'medium', duration: 1800, position: 'middle' });
+      return false;
+    }
+
+    if (this.isRollClosed(rollName) || this.isRollClosing(rollName)) {
+      this.firebaseSvc.utilsSvc.presentToast({ message: `${rollName} está cerrado y ya no admite cambios.`, color: 'warning', duration: 2800, position: 'middle' });
+      return false;
+    }
+
+    if (this.isPickItemUpdating(item)) return false;
+    return true;
+  }
+
+  private applyPickedItemChange(
+    item: any,
+    amountToPick: number,
+    rollName: string,
+    operation: 'edit' | 'unpick'
+  ): void {
+    const rowIndex = Number(item.rowIndex);
+    const previousRoll = item.roll;
+    const previousPickedAmount = item.ctdEntr;
+
+    item.roll = rollName;
+    item.ctdEntr = amountToPick;
+    delete this.editedPickedAmounts[rowIndex];
+
+    if (operation === 'unpick') {
+      this.pickedAmounts[rowIndex] = Number(previousPickedAmount || item.ctdReparto || 1);
+      this.selectedRolls[rowIndex] = previousRoll;
+    }
+
+    this.updatingPickRows.add(rowIndex);
+    this.beginPickSync();
+    void this.syncPickItem(item, amountToPick, rollName, previousRoll, previousPickedAmount, operation);
+  }
+
+  private async syncPickItem(
+    item: any,
+    amountToPick: number,
+    rollSelected: string,
+    previousRoll: any,
+    previousPickedAmount: any,
+    operation: 'pick' | 'edit' | 'unpick'
+  ): Promise<void> {
+    let driveConfirmed = false;
     try {
       const { CapacitorHttp } = await import('@capacitor/core');
 
-      await CapacitorHttp.post({
+      const sheetResponse = await CapacitorHttp.post({
         url: this.GOOGLE_URL,
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         data: {
@@ -539,18 +1269,76 @@ export class AdminDashboardPage implements OnDestroy {
         }
       });
 
+      if (sheetResponse.status < 200 || sheetResponse.status >= 300) {
+        throw new Error(`Google Sheets respondió HTTP ${sheetResponse.status}`);
+      }
+
+      const rawSheetData = typeof sheetResponse.data === 'string' ? sheetResponse.data.trim() : '';
+      const sheetData = rawSheetData.startsWith('{')
+        ? JSON.parse(rawSheetData)
+        : sheetResponse.data;
+      if (sheetData?.success === false) {
+        throw new Error(sheetData.message || 'Google Sheets rechazó el picking');
+      }
+      driveConfirmed = true;
+
+      const successMessage = operation === 'unpick'
+        ? 'Producto devuelto a Pendientes. No se realizó ningún ajuste de inventario.'
+        : operation === 'edit'
+          ? `Cantidad actualizada a ${amountToPick} ${item.ump || 'UN'} en ${rollSelected}.`
+          : (item.inventory
+            ? `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. El stock se ajustará al cerrar el picking.`
+            : (item.inventoryLookupCompleted
+              ? `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. SKU sin registro ni ubicación: no descontará stock.`
+              : `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. El inventario se verificará al cerrar.`));
+
       this.firebaseSvc.utilsSvc.presentToast({
-        message: `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}`,
+        message: successMessage,
         color: 'success', duration: 2500, position: 'middle'
       });
 
-      await this.fetchOrdersAndLocalesFromDrive();
     } catch (error: any) {
       console.error(error);
-      this.firebaseSvc.utilsSvc.presentToast({ message: 'Error de conexión al guardar en Drive', color: 'danger', duration: 3000, position: 'middle' });
+      if (!driveConfirmed) {
+        item.roll = previousRoll;
+        item.ctdEntr = previousPickedAmount;
+        this.firebaseSvc.utilsSvc.presentToast({
+          message: operation === 'unpick'
+            ? 'No se pudo despickear en Google Sheets. El producto permanece en el roll.'
+            : operation === 'edit'
+              ? 'No se pudo guardar el ajuste en Google Sheets. Se restauró la cantidad anterior.'
+              : 'No se pudo sincronizar con Drive. El producto volvió a pendientes.',
+          color: 'danger', duration: 3500, position: 'middle'
+        });
+      } else {
+        this.firebaseSvc.utilsSvc.presentToast({
+          message: 'El pickeo quedó guardado en Drive.',
+          color: 'warning', duration: 3500, position: 'middle'
+        });
+      }
     } finally {
-      loading.dismiss();
+      this.updatingPickRows.delete(Number(item.rowIndex));
+      this.endPickSync();
     }
+  }
+
+  private ensureRollIsVisible(rollName: string): void {
+    if (!this.activeRollsList.includes(rollName)) {
+      this.activeRollsList = [...this.activeRollsList, rollName]
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    }
+    if (!this.rollStatuses[rollName]) this.rollStatuses[rollName] = 'picking';
+    if (!this.selectedRollToInspect) this.selectedRollToInspect = rollName;
+  }
+
+  private beginPickSync(): void {
+    this.pendingPickSyncs += 1;
+    this.isSyncing = true;
+  }
+
+  private endPickSync(): void {
+    this.pendingPickSyncs = Math.max(0, this.pendingPickSyncs - 1);
+    this.isSyncing = this.pendingPickSyncs > 0;
   }
 
   // DESCARGA CSV DE INVENTARIO

@@ -7,6 +7,7 @@ import { Utils } from 'src/app/services/utils';
 import { Product } from 'src/app/models/product.model';
 import { HeaderComponent } from '../header/header.component';
 import { CustomInputComponent } from '../custom-input/custom-input.component';
+import { GoogleSheetsInventoryService } from 'src/app/services/google-sheets-inventory.service';
 
 import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
 import { addIcons } from 'ionicons';
@@ -41,6 +42,7 @@ export class AddUpdateProductComponent implements OnInit {
 
   FirebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils)
+  private inventorySvc = inject(GoogleSheetsInventoryService);
   navParams = inject(NavParams);
 
   constructor() {
@@ -139,32 +141,17 @@ export class AddUpdateProductComponent implements OnInit {
       const data: any = { ...rawData };
       delete data.id;
 
-      const savePromise = this.product
-        ? this.FirebaseSvc.updateDocument(`${path}/${this.product.id}`, data)
-        : this.FirebaseSvc.addDocument(path, data);
+      try {
+        // Sheets se guarda primero para que el stock visible nunca dependa de
+        // una escritura exitosa únicamente en Firebase.
+        await this.inventorySvc.syncProduct(data);
 
-      savePromise.then(async () => {
-
-        try {
-          const { CapacitorHttp } = await import('@capacitor/core');
-          const GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbyWD_z8xRMH2VLctObdsL7SMYHDmSnyNC1jzCnPwmXoyTCXMqbU-DuPZvxxAzPPSDeh/exec';
-
-          CapacitorHttp.post({
-            url: GOOGLE_URL,
-            headers: { 'Content-type': 'application/json' },
-            data: {
-              action: 'sync_product',
-              sap: rawData.sap,
-              name: rawData.name,
-              ean: rawData.ean,
-              dun14: rawData.dun14 || '-',
-              location: rawData.location,
-              stock: rawData.stock || 0,
-            }
-          }).catch(err => console.error('Fallo asincrono secundario en red Excel:', err));
-        } catch (httpErr) {
-          console.error('Error al importar CapacitorHttp localmente:', httpErr);
-        }
+        const firebaseProductData = { ...data };
+        delete firebaseProductData.stock;
+        const savePromise = this.product?.id
+          ? this.FirebaseSvc.updateDocument(`${path}/${this.product.id}`, firebaseProductData)
+          : this.FirebaseSvc.addDocument(path, firebaseProductData);
+        await savePromise;
 
         this.utilsSvc.dismissModal({ success: true });
         this.utilsSvc.presentToast({
@@ -173,10 +160,12 @@ export class AddUpdateProductComponent implements OnInit {
           color: 'success',
           position: 'middle'
         });
-      }).catch(error => {
+      } catch (error: any) {
         console.error(error);
-        this.utilsSvc.presentToast({ message: error.message, duration: 2500, color: 'danger', position: 'middle' });
-      }).finally(() => loading.dismiss());
+        this.utilsSvc.presentToast({ message: error?.message || 'No se pudo guardar el producto.', duration: 3000, color: 'danger', position: 'middle' });
+      } finally {
+        await loading.dismiss();
+      }
     }
   }
 }

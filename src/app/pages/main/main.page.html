@@ -1,12 +1,15 @@
 <ion-menu contentId="main-content" type="overlay">
   <ion-header class="ion-no-border">
-    <ion-toolbar color="primary" style="padding: 20px 10px 10px 10px;">
-      <ion-title style="color: white;">
-        <strong style="font-size: 1.3rem;">Cencosud</strong>
-        <div style="font-size: 0.85rem; opacity: 0.9; font-weight: normal; margin-top: 4px;">
-          Control de Darkstore
+    <ion-toolbar class="brand-toolbar">
+      <div class="menu-brand">
+        <div class="menu-brand-mark">
+          <ion-icon name="cube-outline"></ion-icon>
         </div>
-      </ion-title>
+        <div class="menu-brand-copy">
+          <strong>Dark<span>Store</span></strong>
+          <small>Centro de operaciones</small>
+        </div>
+      </div>
     </ion-toolbar>
   </ion-header>
 
@@ -55,17 +58,6 @@
 
       <div style="border-top: 1px solid #e2e8f0; margin: 15px 20px;"></div>
 
-      <!-- Esta opción solo la verá el Admin en su menú lateral -->
-      <ion-menu-toggle auto-hide="false" *ngIf="user()?.role === 'admin'">
-        <ion-item routerLink="/main/admin-dashboard" routerDirection="root" detail="false"
-          style="--border-radius: 12px; margin: 4px 10px; background: #eff6ff;">
-          <ion-icon color="tertiary" slot="start" name="pie-chart-outline"></ion-icon>
-          <ion-label style="font-weight: bold; color: #1e40af;">Backoffice Web</ion-label>
-        </ion-item>
-      </ion-menu-toggle>
-
-      <div style="border-top: 1px solid #e2e8f0; margin: 15px 20px;"></div>
-
       <ion-menu-toggle auto-hide="false">
         <ion-item (click)="signOut()" button detail="false" style="--border-radius: 12px; margin: 4px 10px;">
           <ion-icon color="danger" slot="start" name="log-out-outline"></ion-icon>
@@ -79,4 +71,23 @@
 
 <div class="ion-page" id="main-content">
   <ion-router-outlet></ion-router-outlet>
+
+  <nav class="mobile-bottom-nav" [class.nav-hidden]="isNavHidden" aria-label="Navegación principal">
+    <a routerLink="/main/home" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">
+      <ion-icon name="home-outline"></ion-icon>
+      <span>Inicio</span>
+    </a>
+    <button type="button" (click)="openStockMovement()">
+      <ion-icon name="cube-outline"></ion-icon>
+      <span>Stock</span>
+    </button>
+    <a routerLink="/main/pedidos" routerLinkActive="active">
+      <ion-icon name="receipt-outline"></ion-icon>
+      <span>Pedidos</span>
+    </a>
+    <a routerLink="/main/audit" routerLinkActive="active">
+      <ion-icon name="clipboard-outline"></ion-icon>
+      <span>Auditar</span>
+    </a>
+  </nav>
 </div>

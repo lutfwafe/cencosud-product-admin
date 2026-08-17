@@ -82,7 +82,7 @@ export class SignUpPage implements OnInit {
       // 👇 TOMAMOS LOS DATOS DEL FORMULARIO Y LE INYECTAMOS EL ROL
       let userData = {
         ...this.form.value,
-        role: 'operator'
+        role: 'movilizador'
       };
 
       this.FirebaseSvc.setDocument(path, userData).then(async res => {
