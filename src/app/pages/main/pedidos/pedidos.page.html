@@ -20,7 +20,7 @@
     </div>
 
     <div class="locales-grid">
-      <div *ngFor="let local of localesGroup" class="local-card" (click)="selectLocal(local)">
+      <div *ngFor="let local of localesGroup; trackBy: trackByLocal" class="local-card" (click)="selectLocal(local)">
         <div class="local-icon">
           <ion-icon name="storefront-outline"></ion-icon>
         </div>
@@ -80,7 +80,7 @@
       <div *ngIf="getPendingItemsCount(selectedLocalGroup.items) === 0" class="ion-text-center ion-padding py-5">
         <ion-icon name="checkmark-circle-outline" style="font-size: 70px; color: #10b981;"></ion-icon>
         <h3 style="font-weight: 800; color: #0f172a; margin-top: 10px;">¡Pedido Completado!</h3>
-        <p class="text-muted">Toda la mercadería ha sido recolectada y asignada a sus respectivos Rolls.</p>
+        <p class="text-muted">Toda la cantidad solicitada fue pickeada completamente.</p>
       </div>
 
       <ion-segment *ngIf="getPendingItemsCount(selectedLocalGroup.items) > 0"
@@ -109,7 +109,7 @@
         <p>No hay productos de {{ getCategoryLabel(selectedCategory) }} pendientes para este local.</p>
       </div>
 
-      <ion-card *ngFor="let item of getPendingItems(selectedLocalGroup.items)" mode="ios" class="product-order-card"
+      <ion-card *ngFor="let item of getPendingItems(selectedLocalGroup.items); trackBy: trackByOrder" mode="ios" class="product-order-card"
         style="border-left: 5px solid #3b82f6;">
         <ion-card-content>
           <div class="product-order-header">
@@ -129,7 +129,10 @@
                 {{ getCategoryLabel(item.category) }}
               </ion-chip>
               <ion-chip color="primary" class="quantity-chip">
-                {{ item.ctdReparto }} {{ item.ump }}
+                Pendiente: {{ getPendingAmount(item) }} {{ item.ump }}
+              </ion-chip>
+              <ion-chip *ngIf="hasPartialPicking(item)" color="success" class="quantity-chip">
+                Pickeado: {{ item.ctdEntr }} / {{ item.ctdReparto }} {{ item.ump }}
               </ion-chip>
             </div>
           </div>
@@ -147,9 +150,10 @@
                   Roll:</span>
                 <ion-select [(ngModel)]="selectedRolls[item.rowIndex]"
                   (ionChange)="onRollSelectChange(item.rowIndex, $event)" interface="popover" mode="ios"
+                  [disabled]="hasPartialPicking(item) || isPickItemUpdating(item)"
                   style="background: white; border: 1px solid #cbd5e1; border-radius: 8px; font-weight: bold; padding: 4px 8px; font-size: 0.85rem; margin-top: 4px;">
 
-                  <ion-select-option *ngFor="let rollName of activeRollsList" [value]="rollName"
+                  <ion-select-option *ngFor="let rollName of activeRollsList; trackBy: trackByRoll" [value]="rollName"
                     [disabled]="isRollClosed(rollName) || isRollClosing(rollName)">
                     {{ rollName }} · {{ getRollStatusLabel(rollName) }}
                   </ion-select-option>
@@ -163,8 +167,9 @@
               <!-- Cantidad Enviada -->
               <div>
                 <span style="font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Cantidad
-                  Enviada:</span>
-                <ion-input type="number" [(ngModel)]="pickedAmounts[item.rowIndex]" [max]="item.ctdReparto" min="1"
+                  a agregar:</span>
+                <ion-input type="number" [(ngModel)]="pickedAmounts[item.rowIndex]" [max]="getPendingAmount(item)" min="1"
+                  [disabled]="isPickItemUpdating(item)"
                   mode="ios"
                   style="background: white; border: 1px solid #cbd5e1; border-radius: 8px; font-weight: bold; font-size: 0.9rem; text-align: center; margin-top: 4px;">
                 </ion-input>
@@ -172,10 +177,10 @@
             </div>
 
             <ion-button (click)="confirmPickItem(item)" expand="block" mode="ios" color="success" size="small"
-              [disabled]="loadingRollStatuses || isRollClosed(selectedRolls[item.rowIndex] || 'Roll 1') || isRollClosing(selectedRolls[item.rowIndex] || 'Roll 1')"
+              [disabled]="loadingRollStatuses || isPickItemUpdating(item) || isRollClosed(selectedRolls[item.rowIndex] || 'Roll 1') || isRollClosing(selectedRolls[item.rowIndex] || 'Roll 1')"
               style="margin-top: 12px; font-weight: bold; height: 38px;">
               <ion-icon name="checkmark-circle-outline" slot="start"></ion-icon>
-              Confirmar e Ingresar a {{ selectedRolls[item.rowIndex] || 'Roll 1' }}
+              {{ isPickItemUpdating(item) ? 'Guardando…' : 'Agregar a ' + (selectedRolls[item.rowIndex] || 'Roll 1') }}
             </ion-button>
           </div>
         </ion-card-content>
@@ -196,7 +201,7 @@
             Selecciona el Roll a inspeccionar:
           </span>
           <div style="display: flex; gap: 8px; overflow-x: auto; padding-bottom: 5px;">
-            <ion-chip *ngFor="let rName of activeRollsList"
+            <ion-chip *ngFor="let rName of activeRollsList; trackBy: trackByRoll"
               [color]="selectedRollToInspect === rName ? 'primary' : 'medium'" (click)="selectedRollToInspect = rName"
               [class.roll-chip-closed]="isRollClosed(rName)"
               style="font-weight: bold; font-size: 0.85rem; cursor: pointer;">
@@ -257,7 +262,7 @@
           </div>
 
           <!-- DETALLE DE PRODUCTOS CON CANTIDADES DESTACADAS -->
-          <ion-card *ngFor="let item of getItemsInRoll(selectedRollToInspect)" mode="ios" class="product-order-card"
+          <ion-card *ngFor="let item of getItemsInRoll(selectedRollToInspect); trackBy: trackByOrder" mode="ios" class="product-order-card"
             style="border-left: 5px solid #10b981;">
             <ion-card-content>
               <div class="product-order-header roll-product-header">
@@ -383,7 +388,7 @@
 
         <div class="picking-stock">
           <ion-icon name="cube-outline"></ion-icon>
-          <span>Stock disponible</span>
+          <span>Stock pasillo de acopio</span>
           <strong>{{ inventory.stock | number:'1.0-2' }} unds</strong>
         </div>
       </div>
@@ -399,8 +404,16 @@
     <ng-template #inventoryNotFound>
       <div class="picking-inventory inventory-not-found">
         <ion-icon name="cube-outline"></ion-icon>
-        <span>Producto no encontrado en el inventario de Google Sheets</span>
+        <span>Producto no encontrado en el inventario del pasillo de acopio</span>
       </div>
+    </ng-template>
+
+    <div class="picking-darkstore-reference" *ngIf="item.darkStoreStock as darkStore; else darkStoreNotFound">
+      <ion-icon name="storefront-outline"></ion-icon>
+      <div><span>Stock general DarkStore · corte {{ formatDarkStoreDate(darkStore.snapshotDate) }}</span><strong>{{ darkStore.stockFreeUse | number:'1.0-0' }} unidades</strong></div>
+    </div>
+    <ng-template #darkStoreNotFound>
+      <div class="picking-darkstore-reference without-data"><ion-icon name="storefront-outline"></ion-icon><div><span>Stock general DarkStore</span><strong>Sin dato en la última carga</strong></div></div>
     </ng-template>
   </ng-template>
 </ion-content>

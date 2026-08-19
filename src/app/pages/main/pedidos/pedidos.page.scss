@@ -266,6 +266,55 @@
     background: #fff7ed;
 }
 
+.picking-darkstore-reference {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 10px;
+    padding: 11px 13px;
+    border: 1px solid #fde68a;
+    border-radius: 13px;
+    background: #fffbeb;
+    color: #92400e;
+
+    ion-icon {
+        flex: 0 0 auto;
+        font-size: 1.25rem;
+    }
+
+    div {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    span {
+        font-size: 0.64rem;
+        font-weight: 800;
+        text-transform: uppercase;
+    }
+
+    strong {
+        margin-top: 2px;
+        font-size: 0.84rem;
+        overflow-wrap: anywhere;
+    }
+
+    small {
+        margin-top: 2px;
+        color: #a16207;
+        font-size: 0.6rem;
+        font-weight: 700;
+    }
+
+    &.without-data {
+        border-color: #e2e8f0;
+        background: #f8fafc;
+        color: #64748b;
+    }
+}
+
 @media (max-width: 420px) {
     .product-order-header {
         grid-template-columns: 72px minmax(0, 1fr);
@@ -498,4 +547,8 @@
     .roll-pick-actions {
         grid-template-columns: 1fr;
     }
+}
+.product-order-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 520px;
 }

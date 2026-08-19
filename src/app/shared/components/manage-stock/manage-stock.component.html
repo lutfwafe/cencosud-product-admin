@@ -26,9 +26,29 @@
       <ion-card-content style="font-size: 0.9rem; line-height: 1.6;">
         <div>SAP: <strong>{{ selectedProduct.sap }}</strong></div>
         <div>EAN: <span class="text-muted">{{ selectedProduct.ean }}</span></div>
-        <div style="margin-top: 10px; font-size: 1.1rem; color: var(--ion-color-dark);">
-          Stock actual Google Sheets: <strong style="color: #059669; font-size: 1.3rem;">{{ selectedProduct.stock }}</strong> unidades
+        <div class="stock-comparison" aria-label="Comparación de stock del producto">
+          <div class="stock-source stock-source-acopio">
+            <span>Pasillo de acopio</span>
+            <strong>{{ selectedProduct.stock | number:'1.0-2' }}</strong>
+            <small>unidades disponibles</small>
+          </div>
+
+          <div class="stock-source stock-source-darkstore"
+            [class.without-data]="selectedProduct.darkStoreStock === null || selectedProduct.darkStoreStock === undefined">
+            <span>DarkStore general</span>
+            <strong *ngIf="selectedProduct.darkStoreStock !== null && selectedProduct.darkStoreStock !== undefined; else noDarkStoreStock">
+              {{ selectedProduct.darkStoreStock | number:'1.0-0' }} unds
+            </strong>
+            <ng-template #noDarkStoreStock><strong>Sin dato</strong></ng-template>
+            <small>Corte {{ formatSnapshotDate(selectedProduct.darkStoreStockDate || darkStoreStockDate) }}</small>
+          </div>
         </div>
+
+        <p class="stock-scope-note" [class.stock-source-warning]="darkStoreStockUnavailable">
+          <ion-icon name="information-circle-outline"></ion-icon>
+          <span>Las recepciones y pickings de esta pantalla ajustan únicamente el stock del pasillo de acopio.
+            El stock DarkStore es una referencia diaria de solo lectura.</span>
+        </p>
       </ion-card-content>
     </ion-card>
 

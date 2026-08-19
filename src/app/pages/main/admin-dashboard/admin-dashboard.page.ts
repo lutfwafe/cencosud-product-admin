@@ -26,6 +26,24 @@ import { Product } from 'src/app/models/product.model';
 import { User, UserRole } from 'src/app/models/user.model';
 import { PickingRollSheetsSyncService } from 'src/app/services/picking-roll-sheets-sync.service';
 import { GoogleSheetsInventoryService } from 'src/app/services/google-sheets-inventory.service';
+import { GoogleSheetsDarkStoreStockService } from 'src/app/services/google-sheets-darkstore-stock.service';
+import {
+  DarkStoreStockBatch,
+  DarkStoreStockImportSummary,
+  DarkStoreStockItem,
+  DarkStoreStockParseResult
+} from 'src/app/models/darkstore-stock.model';
+import { GOOGLE_SHEETS_WEB_APP_URL } from 'src/app/services/google-sheets.config';
+import { ReplenishmentAlertService } from 'src/app/services/replenishment-alert.service';
+import {
+  ReplenishmentAlert,
+  ReplenishmentLocationSummary,
+  ReplenishmentSourceStatus
+} from 'src/app/models/replenishment-alert.model';
+
+type AdminSection = 'overview' | 'orders' | 'inventory' | 'replenishment' | 'darkstoreStock' | 'users';
+type ReplenishmentFilter = 'all' | 'critical' | 'replenishment' | 'darkstore-break';
+type ReplenishmentSourceFilter = 'all' | ReplenishmentSourceStatus;
 
 type ManagedUser = Omit<User, 'role'> & {
   documentId: string;
@@ -42,6 +60,7 @@ interface AdminPickingInventoryDetails {
 @Component({
   selector: 'app-admin-dashboard',
   templateUrl: './admin-dashboard.page.html',
+  styleUrls: ['./admin-dashboard.page.scss'],
   standalone: true,
   imports: [IonicModule, CommonModule, FormsModule]
 })
@@ -51,6 +70,8 @@ export class AdminDashboardPage implements OnDestroy {
   alertController = inject(AlertController);
   pickingRollSheetsSyncSvc = inject(PickingRollSheetsSyncService);
   private inventorySvc = inject(GoogleSheetsInventoryService);
+  private darkStoreStockSvc = inject(GoogleSheetsDarkStoreStockService);
+  private replenishmentAlertSvc = inject(ReplenishmentAlertService);
 
   // Variables dinámicas del Dashboard
   totalStock: number = 0;
@@ -58,10 +79,32 @@ export class AdminDashboardPage implements OnDestroy {
   recentMovements: any[] = [];
   topOperator: string = 'Calculando...';
   topProduct: string = 'Calculando...';
-  activeSection: 'overview' | 'orders' | 'inventory' | 'users' = 'overview';
+  activeSection: AdminSection = 'overview';
   showUploadPanel: boolean = false;
   inventorySearch: string = '';
   dashboardMovements: any[] = [];
+
+  // Stock general DarkStore (solo Google Sheets)
+  darkStoreBatch: DarkStoreStockBatch | null = null;
+  darkStoreImports: DarkStoreStockImportSummary[] = [];
+  darkStorePreview: DarkStoreStockParseResult | null = null;
+  rawDarkStoreText: string = '';
+  darkStoreFileName: string = '';
+  darkStoreSearch: string = '';
+  loadingDarkStoreStock: boolean = false;
+  uploadingDarkStoreStock: boolean = false;
+  darkStoreLoadError: string = '';
+  darkStoreHistoryError: string = '';
+  private darkStoreBySap = new Map<string, DarkStoreStockItem>();
+  private acopioBySap = new Map<string, Product>();
+
+  // Alertas de quiebre: el umbral se evalúa en cajas equivalentes.
+  stockAlerts: ReplenishmentAlert[] = [];
+  replenishmentSearch: string = '';
+  replenishmentFilter: ReplenishmentFilter = 'all';
+  replenishmentSourceFilter: ReplenishmentSourceFilter = 'all';
+  loadingReplenishment: boolean = false;
+  replenishmentLoadError: string = '';
 
   // Gestión de usuarios (solo administradores)
   users: ManagedUser[] = [];
@@ -78,7 +121,7 @@ export class AdminDashboardPage implements OnDestroy {
   // 1. Carga masiva de Pedidos SAP a Drive
   rawSapText: string = '';
   uploading: boolean = false;
-  GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbyWD_z8xRMH2VLctObdsL7SMYHDmSnyNC1jzCnPwmXoyTCXMqbU-DuPZvxxAzPPSDeh/exec';
+  readonly GOOGLE_URL = GOOGLE_SHEETS_WEB_APP_URL;
 
   // 2. Consola de Pedidos y Rolls (Web)
   loadingOrders: boolean = false;
@@ -93,6 +136,9 @@ export class AdminDashboardPage implements OnDestroy {
   loadingRollStatuses: boolean = false;
   private rollClosures: { [rollName: string]: PickingRollClosure } = {};
   private rollStatusEpoch = 0;
+  private rollClosureUnsubscribe: (() => void) | null = null;
+  private watchedRollGroupCode = '';
+  private rollStatusRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Inputs locales por producto
   pickedAmounts: { [rowIndex: number]: number } = {};
@@ -125,29 +171,40 @@ export class AdminDashboardPage implements OnDestroy {
     if (this.productsSub) this.productsSub.unsubscribe();
     this.productsSub = this.inventorySvc.inventory$.subscribe(products => {
       this.products = products;
+      this.acopioBySap = new Map(
+        products.map(product => [this.normalizeSap(product.sap), product])
+      );
       this.totalStock = products.reduce((sum, p) => sum + Number(p.stock || 0), 0);
-      this.lowStockItems = products.filter(p => Number(p.stock || 0) <= 10).length;
+      this.rebuildStockAlerts();
+      this.lowStockItems = this.stockAlerts.length;
     });
-    void this.inventorySvc.loadInventory(true).catch(error => {
+    void this.inventorySvc.loadInventory(false).catch(error => {
       console.error('No se pudo cargar el inventario del Backoffice desde Google Sheets', error);
       this.firebaseSvc.utilsSvc.presentToast({
         message: 'No se pudo actualizar el inventario desde Google Sheets.',
         color: 'danger', duration: 3500, position: 'middle'
       });
     });
-
-    // El historial del dashboard también se obtiene desde Google Sheets.
-    void this.loadMovements();
-
-    // Cargar pedidos y locales desde Drive
-    this.fetchOrdersAndLocalesFromDrive();
-
-    if (this.isAdmin) void this.loadUsers();
+    // Cada pestaña carga únicamente lo que necesita. Antes el Backoffice abría
+    // inventario, movimientos, pedidos, DarkStore y usuarios al mismo tiempo.
+    if (this.activeSection === 'overview') {
+      void this.loadMovements();
+      void this.fetchOrdersAndLocalesFromDrive();
+    } else if (this.activeSection === 'orders') {
+      void this.fetchOrdersAndLocalesFromDrive();
+    } else if (this.activeSection === 'darkstoreStock') {
+      void this.loadDarkStoreStock(false);
+    } else if (this.activeSection === 'replenishment') {
+      void this.loadReplenishmentAnalysis(false);
+    } else if (this.activeSection === 'users' && this.isAdmin) {
+      void this.loadUsers();
+    }
   }
 
   ionViewWillLeave() {
     if (this.productsSub) this.productsSub.unsubscribe();
     if (this.chartInstance) this.chartInstance.destroy();
+    this.stopWatchingRollClosures();
   }
 
   ngOnDestroy() {
@@ -158,7 +215,7 @@ export class AdminDashboardPage implements OnDestroy {
     const thirtyDaysAgo = Date.now() - (30 * 24 * 60 * 60 * 1000);
     try {
       const { CapacitorHttp } = await import('@capacitor/core');
-      const response = await CapacitorHttp.get({ url: this.GOOGLE_URL });
+      const response = await CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getMovements&limit=2000` });
       if (response.status < 200 || response.status >= 300) {
         throw new Error(`HTTP ${response.status}`);
       }
@@ -209,13 +266,321 @@ export class AdminDashboardPage implements OnDestroy {
     );
   }
 
-  switchSection(section: 'overview' | 'orders' | 'inventory' | 'users') {
+  get filteredDarkStoreItems(): DarkStoreStockItem[] {
+    const items = this.darkStoreBatch?.items || [];
+    const query = this.darkStoreSearch.trim().toLowerCase();
+    if (!query) return items;
+    return items.filter(item =>
+      item.description.toLowerCase().includes(query) ||
+      item.sap.toLowerCase().includes(query) ||
+      item.localCode.toLowerCase().includes(query) ||
+      item.section.toLowerCase().includes(query)
+    );
+  }
+
+  get matchedDarkStoreItemsCount(): number {
+    return (this.darkStoreBatch?.items || [])
+      .filter(item => this.acopioBySap.has(this.normalizeSap(item.sap))).length;
+  }
+
+  get unmatchedDarkStoreItemsCount(): number {
+    return Math.max(0, (this.darkStoreBatch?.items.length || 0) - this.matchedDarkStoreItemsCount);
+  }
+
+  get filteredStockAlerts(): ReplenishmentAlert[] {
+    const query = this.replenishmentSearch.trim().toLowerCase();
+    return this.stockAlerts.filter(alert => {
+      const matchesSeverity = this.replenishmentFilter === 'all' ||
+        (this.replenishmentFilter === 'darkstore-break'
+          ? alert.darkStoreBreak
+          : alert.acopioSeverity === this.replenishmentFilter);
+      const matchesSource = this.replenishmentSourceFilter === 'all' || alert.sourceStatus === this.replenishmentSourceFilter;
+      const matchesQuery = !query ||
+        alert.name.toLowerCase().includes(query) ||
+        alert.sap.toLowerCase().includes(query) ||
+        alert.location.toLowerCase().includes(query);
+      return matchesSeverity && matchesSource && matchesQuery;
+    });
+  }
+
+  get criticalStockAlertsCount(): number {
+    return this.stockAlerts.filter(alert => alert.acopioSeverity === 'critical').length;
+  }
+
+  get replenishmentStockAlertsCount(): number {
+    return this.stockAlerts.filter(alert => alert.acopioSeverity === 'replenishment').length;
+  }
+
+  get darkStoreBreakAlertsCount(): number {
+    return this.stockAlerts.filter(alert => alert.darkStoreBreak).length;
+  }
+
+  get availableForReplenishmentCount(): number {
+    return this.stockAlerts.filter(alert => alert.sourceStatus === 'available').length;
+  }
+
+  get alertsWithTransitCount(): number {
+    return this.stockAlerts.filter(alert => Number(alert.darkStoreTransit || 0) > 0).length;
+  }
+
+  get coveredStockAlertsCount(): number {
+    return this.stockAlerts.filter(alert =>
+      Number(alert.darkStoreStock || 0) > 0 || Number(alert.darkStoreTransit || 0) > 0
+    ).length;
+  }
+
+  get replenishmentCoveragePercent(): number {
+    return this.stockAlerts.length > 0
+      ? Math.round((this.coveredStockAlertsCount / this.stockAlerts.length) * 100)
+      : 100;
+  }
+
+  get topAlertLocations(): ReplenishmentLocationSummary[] {
+    return this.replenishmentAlertSvc.summarizeLocations(this.stockAlerts, 6);
+  }
+
+  getDarkStoreStockForProduct(product: Product): DarkStoreStockItem | null {
+    return this.darkStoreBySap.get(this.normalizeSap(product.sap)) || null;
+  }
+
+  getAcopioProductForDarkStoreItem(item: DarkStoreStockItem): Product | null {
+    return this.acopioBySap.get(this.normalizeSap(item.sap)) || null;
+  }
+
+  trackByProduct(_index: number, product: Product): string {
+    return String(product.id || product.sap);
+  }
+
+  trackByOrder(index: number, item: any): string {
+    return String(item?.rowIndex || `${item?.docCompra || ''}_${item?.pos || ''}_${index}`);
+  }
+
+  trackByLocal(_index: number, local: any): string {
+    return String(local?.codigo || `${local?.ce || ''}_${local?.proveedor || ''}`);
+  }
+
+  trackByRoll(_index: number, rollName: string): string {
+    return rollName;
+  }
+
+  trackByDarkStoreItem(_index: number, item: DarkStoreStockItem): string {
+    return `${item.localCode}|${item.snapshotDate}|${item.sap}`;
+  }
+
+  trackByImport(_index: number, item: DarkStoreStockImportSummary): string {
+    return item.importId;
+  }
+
+  trackByUser(_index: number, user: ManagedUser): string {
+    return user.documentId || user.uid;
+  }
+
+  trackByMovement(index: number, movement: any): string {
+    return `${movement?.date || ''}|${movement?.sap || ''}|${movement?.type || ''}|${index}`;
+  }
+
+  trackByStockAlert(_index: number, alert: ReplenishmentAlert): string {
+    return alert.id;
+  }
+
+  trackByAlertLocation(_index: number, location: ReplenishmentLocationSummary): string {
+    return location.location;
+  }
+
+  async loadReplenishmentAnalysis(forceRefresh = false): Promise<void> {
+    if (this.loadingReplenishment) return;
+    this.loadingReplenishment = true;
+    this.replenishmentLoadError = '';
+
+    let inventoryFailed = false;
+    let darkStoreFailed = false;
+    const [, darkStoreBatch] = await Promise.all([
+      this.inventorySvc.loadInventory(forceRefresh).catch(error => {
+        console.warn('No se pudo actualizar el stock de acopio para Quiebres', error);
+        inventoryFailed = true;
+        return this.products;
+      }),
+      this.darkStoreStockSvc.loadLatest(forceRefresh).catch(error => {
+        console.warn('No se pudo actualizar Stock DarkStore para Quiebres', error);
+        darkStoreFailed = true;
+        return this.darkStoreStockSvc.getCurrentBatch();
+      })
+    ]);
+
+    this.darkStoreBatch = darkStoreBatch;
+    this.rebuildDarkStoreLookup();
+
+    if (inventoryFailed && this.products.length === 0) {
+      this.replenishmentLoadError = 'No se pudo leer el stock del pasillo de acopio.';
+    } else if (darkStoreFailed) {
+      this.replenishmentLoadError = 'Las alertas del pasillo están disponibles, pero Stock DarkStore no pudo actualizarse.';
+    }
+
+    this.rebuildStockAlerts();
+    this.loadingReplenishment = false;
+  }
+
+  setReplenishmentFilter(filter: ReplenishmentFilter): void {
+    this.replenishmentFilter = filter;
+  }
+
+  async loadDarkStoreStock(forceRefresh = true): Promise<void> {
+    if (this.loadingDarkStoreStock) return;
+    this.loadingDarkStoreStock = true;
+    this.darkStoreLoadError = '';
+    this.darkStoreHistoryError = '';
+    try {
+      this.darkStoreBatch = await this.darkStoreStockSvc.loadLatest(forceRefresh);
+      this.rebuildDarkStoreLookup();
+      try {
+        this.darkStoreImports = await this.darkStoreStockSvc.loadHistory(30);
+      } catch (historyError) {
+        console.warn('No se pudo cargar el historial de Stock DarkStore', historyError);
+        this.darkStoreHistoryError = 'El stock actual se cargó, pero no fue posible actualizar el historial.';
+      }
+    } catch (error: any) {
+      console.warn('No se pudo cargar Stock DarkStore', error);
+      this.darkStoreBatch = this.darkStoreStockSvc.getCurrentBatch();
+      this.rebuildDarkStoreLookup();
+      this.darkStoreLoadError = error?.message || 'No se pudo leer la hoja Stock DarkStore.';
+    } finally {
+      this.loadingDarkStoreStock = false;
+    }
+  }
+
+  async onDarkStoreFileSelected(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+
+    if (/\.xlsx?$/i.test(file.name)) {
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: 'Exporta el reporte desde Excel como TXT, CSV o TSV antes de cargarlo.',
+        color: 'warning', duration: 4000, position: 'middle'
+      });
+      return;
+    }
+    if (!/\.(txt|csv|tsv)$/i.test(file.name)) {
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: 'Selecciona un archivo TXT, CSV o TSV exportado desde SAP o Excel.',
+        color: 'warning', duration: 3500, position: 'middle'
+      });
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: 'El archivo supera el máximo de 10 MB.',
+        color: 'warning', duration: 3000, position: 'middle'
+      });
+      return;
+    }
+
+    try {
+      this.darkStoreFileName = file.name;
+      this.rawDarkStoreText = await this.readDarkStoreTextFile(file);
+      this.previewDarkStoreReport();
+    } catch (error) {
+      console.error('No se pudo leer el archivo DarkStore', error);
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: 'No se pudo leer el archivo seleccionado.',
+        color: 'danger', duration: 3000, position: 'middle'
+      });
+    }
+  }
+
+  previewDarkStoreReport(): void {
+    if (!this.rawDarkStoreText.trim()) {
+      this.darkStorePreview = null;
+      return;
+    }
+    this.darkStorePreview = this.darkStoreStockSvc.parseReport(
+      this.rawDarkStoreText,
+      this.darkStoreFileName || 'reporte-pegado.txt'
+    );
+  }
+
+  onDarkStoreTextChanged(): void {
+    this.darkStorePreview = null;
+  }
+
+  clearDarkStoreImport(): void {
+    this.rawDarkStoreText = '';
+    this.darkStoreFileName = '';
+    this.darkStorePreview = null;
+  }
+
+  async uploadDarkStoreStock(): Promise<void> {
+    if (!this.darkStorePreview || this.darkStorePreview.items.length === 0 || this.darkStorePreview.issues.length > 0) return;
+    const user = this.firebaseSvc.utilsSvc.getFromLocalStorage('user') as User | null;
+    this.uploadingDarkStoreStock = true;
+    try {
+      this.darkStoreBatch = await this.darkStoreStockSvc.uploadSnapshot(
+        this.darkStorePreview,
+        user?.name || user?.email || 'Backoffice'
+      );
+      this.rebuildDarkStoreLookup();
+      try {
+        this.darkStoreImports = await this.darkStoreStockSvc.loadHistory(30);
+        this.darkStoreHistoryError = '';
+      } catch (historyError) {
+        console.warn('La carga se guardó, pero no se pudo refrescar el historial.', historyError);
+        this.darkStoreHistoryError = 'La carga fue guardada, pero el historial no pudo actualizarse en pantalla.';
+      }
+      const savedRows = this.darkStorePreview.items.length;
+      this.clearDarkStoreImport();
+      this.darkStoreLoadError = '';
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: `Stock DarkStore guardado en Google Sheets: ${savedRows} SKU.`,
+        color: 'success', duration: 4000, position: 'middle'
+      });
+    } catch (error: any) {
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: error?.message || 'No se pudo guardar el Stock DarkStore en Google Sheets.',
+        color: 'danger', duration: 5000, position: 'middle'
+      });
+    } finally {
+      this.uploadingDarkStoreStock = false;
+    }
+  }
+
+  formatDarkStoreDate(value: string | undefined): string {
+    const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : 'Sin carga';
+  }
+
+  private rebuildDarkStoreLookup(): void {
+    this.darkStoreBySap = new Map(
+      (this.darkStoreBatch?.items || []).map(item => [this.normalizeSap(item.sap), item])
+    );
+    this.rebuildStockAlerts();
+  }
+
+  private rebuildStockAlerts(): void {
+    this.stockAlerts = this.replenishmentAlertSvc.buildAlerts(this.products, this.darkStoreBatch);
+  }
+
+  private async readDarkStoreTextFile(file: File): Promise<string> {
+    const buffer = await file.arrayBuffer();
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+    } catch {
+      return new TextDecoder('windows-1252').decode(buffer);
+    }
+  }
+
+  switchSection(section: AdminSection) {
     if (section === 'users' && !this.isAdmin) return;
     this.activeSection = section;
     if (section === 'overview') {
       setTimeout(() => this.generateChart(this.dashboardMovements));
+      if (this.dashboardMovements.length === 0) void this.loadMovements();
+      if (this.rawOrders.length === 0) void this.fetchOrdersAndLocalesFromDrive();
     }
+    if (section === 'orders' && this.rawOrders.length === 0) void this.fetchOrdersAndLocalesFromDrive();
     if (section === 'users' && this.users.length === 0) void this.loadUsers();
+    if (section === 'darkstoreStock') void this.loadDarkStoreStock(false);
+    if (section === 'replenishment') void this.loadReplenishmentAnalysis(false);
   }
 
   get isAdmin(): boolean {
@@ -565,53 +930,47 @@ export class AdminDashboardPage implements OnDestroy {
   // =========================================================================
 
   async fetchOrdersAndLocalesFromDrive() {
+    if (this.loadingOrders) return;
     this.loadingOrders = true;
     try {
       const { CapacitorHttp } = await import('@capacitor/core');
+      const cacheBuster = Date.now();
 
-      // 1. Cargar nombres de locales
-      try {
-        const resLocales = await CapacitorHttp.get({
-          url: `${this.GOOGLE_URL}?action=getLocales`
-        });
-        const localesData = typeof resLocales.data === 'string' ? JSON.parse(resLocales.data) : resLocales.data;
+      const localesRequest = CapacitorHttp.get({
+        url: `${this.GOOGLE_URL}?action=getLocales&_=${cacheBuster}`
+      }).catch(error => {
+        console.warn('Error al cargar locales de Drive', error);
+        return null;
+      });
 
+      // Reutiliza el inventario central en caché y evita descargarlo por segunda vez.
+      const [response, inventoryData, localesResponse] = await Promise.all([
+        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getOrders&_=${cacheBuster}` }),
+        this.inventorySvc.loadInventory(false),
+        localesRequest
+      ]);
+      if (localesResponse) {
+        const localesData = typeof localesResponse.data === 'string'
+          ? JSON.parse(localesResponse.data)
+          : localesResponse.data;
         if (Array.isArray(localesData)) {
           this.localDictionary = {};
           localesData.forEach((item: any) => {
-            if (item.centro && item.nombre) {
-              const cleanKey = String(item.centro).trim().toUpperCase();
-              this.localDictionary[cleanKey] = String(item.nombre).trim();
-            }
+            if (!item.centro || !item.nombre) return;
+            this.localDictionary[String(item.centro).trim().toUpperCase()] = String(item.nombre).trim();
           });
         }
-      } catch (e) {
-        console.warn('Error al cargar locales de Drive', e);
       }
-
-      // 2. Cargar pedidos y el maestro de inventario de Google Sheets.
-      const [response, inventoryResponse] = await Promise.all([
-        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getOrders` }),
-        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getInventory` }).catch(error => {
-          console.warn('No se pudo verificar el maestro de inventario de Google Sheets.', error);
-          return null;
-        })
-      ]);
       const data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
-      const inventoryData = inventoryResponse
-        ? (typeof inventoryResponse.data === 'string' ? JSON.parse(inventoryResponse.data) : inventoryResponse.data)
-        : null;
       const inventoryLookupCompleted = Array.isArray(inventoryData);
       const inventoryBySap = new Map<string, AdminPickingInventoryDetails>();
 
       if (Array.isArray(inventoryData)) {
-        inventoryData.forEach((inventoryItem: any) => {
-          const sap = this.normalizeSap(inventoryItem.sap ?? inventoryItem.articulo);
+        inventoryData.forEach(inventoryItem => {
+          const sap = this.normalizeSap(inventoryItem.sap);
           if (!sap) return;
-          const location = String(inventoryItem.location ?? inventoryItem.ubicacion ?? '').trim();
-          const rawUnitsPerBox = inventoryItem.unitsPerBox ?? inventoryItem.units_per_box ??
-            inventoryItem.unidadesPorCaja ?? inventoryItem.unidades_por_caja ?? inventoryItem.factorCaja;
-          const unitsPerBox = Number(rawUnitsPerBox);
+          const location = String(inventoryItem.location || '').trim();
+          const unitsPerBox = Number(inventoryItem.unitsPerBox);
           const stock = Number(inventoryItem.stock);
           inventoryBySap.set(sap, {
             location,
@@ -631,8 +990,10 @@ export class AdminDashboardPage implements OnDestroy {
         }));
 
       this.rawOrders.forEach(item => {
-        if (!this.pickedAmounts[item.rowIndex]) {
-          this.pickedAmounts[item.rowIndex] = item.ctdReparto || 1;
+        const remainingAmount = this.getPendingAmount(item);
+        const currentAmount = Number(this.pickedAmounts[item.rowIndex]);
+        if (!Number.isFinite(currentAmount) || currentAmount <= 0 || currentAmount > remainingAmount) {
+          this.pickedAmounts[item.rowIndex] = remainingAmount || 1;
         }
       });
 
@@ -707,7 +1068,10 @@ export class AdminDashboardPage implements OnDestroy {
     this.activeRollsList = Array.from(usedRolls).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
     this.selectedLocalGroup.items.forEach((item: any) => {
-      if (!this.selectedRolls[item.rowIndex]) {
+      const assignedRoll = String(item.roll || '').trim();
+      if (assignedRoll && this.getPendingAmount(item) > 0) {
+        this.selectedRolls[item.rowIndex] = assignedRoll;
+      } else if (!this.selectedRolls[item.rowIndex]) {
         this.selectedRolls[item.rowIndex] = this.activeRollsList[0];
       }
     });
@@ -716,7 +1080,32 @@ export class AdminDashboardPage implements OnDestroy {
       this.selectedRollToInspect = this.activeRollsList[0];
     }
 
+    this.watchRollClosuresForSelectedGroup();
     void this.loadRollStatuses();
+  }
+
+  private watchRollClosuresForSelectedGroup(): void {
+    const groupCode = String(this.selectedLocalGroup?.codigo || '').trim().toUpperCase();
+    if (!groupCode || (this.rollClosureUnsubscribe && this.watchedRollGroupCode === groupCode)) return;
+
+    this.stopWatchingRollClosures();
+    this.watchedRollGroupCode = groupCode;
+    this.rollClosureUnsubscribe = this.firebaseSvc.watchPickingRollClosures(groupCode, () => {
+      if (groupCode !== String(this.selectedLocalGroup?.codigo || '').trim().toUpperCase()) return;
+      if (this.rollStatusRefreshTimer) clearTimeout(this.rollStatusRefreshTimer);
+      this.rollStatusRefreshTimer = setTimeout(() => {
+        this.rollStatusRefreshTimer = null;
+        void this.loadRollStatuses();
+      }, 75);
+    });
+  }
+
+  private stopWatchingRollClosures(): void {
+    this.rollClosureUnsubscribe?.();
+    this.rollClosureUnsubscribe = null;
+    this.watchedRollGroupCode = '';
+    if (this.rollStatusRefreshTimer) clearTimeout(this.rollStatusRefreshTimer);
+    this.rollStatusRefreshTimer = null;
   }
 
   onRollSelectChange(rowIndex: number, event: any) {
@@ -739,11 +1128,21 @@ export class AdminDashboardPage implements OnDestroy {
   }
 
   getPendingItems(items: any[]): any[] {
-    return items.filter(i => !i.roll || i.roll.trim() === '');
+    return (items || []).filter(item => this.getPendingAmount(item) > 0);
   }
 
   getPendingItemsCount(items: any[]): number {
     return this.getPendingItems(items).length;
+  }
+
+  getPendingAmount(item: any): number {
+    const requestedAmount = Math.max(0, Number(item?.ctdReparto) || 0);
+    const pickedAmount = Math.max(0, Number(item?.ctdEntr) || 0);
+    return Math.max(0, requestedAmount - pickedAmount);
+  }
+
+  hasPartialPicking(item: any): boolean {
+    return Number(item?.ctdEntr || 0) > 0 && this.getPendingAmount(item) > 0;
   }
 
   getItemsInRoll(rollName: string): any[] {
@@ -840,10 +1239,13 @@ export class AdminDashboardPage implements OnDestroy {
 
     if (epoch !== this.rollStatusEpoch || groupCode !== String(this.selectedLocalGroup?.codigo || '')) return;
 
+    let detectedRemoteClosure = false;
     closures.forEach(({ rollName, closure }) => {
       if (!closure) return;
+      const wasClosed = this.rollStatuses[rollName] === 'closed';
       this.rollClosures[rollName] = closure;
       this.rollStatuses[rollName] = closure.status;
+      if (!wasClosed && closure.status === 'closed') detectedRemoteClosure = true;
       if (closure.status === 'closed' && (!closure.sheetsSynced || closure.sheetsSyncVersion < 2) && closure.movements.length > 0) {
         void this.syncClosedRollWithSheets(closure).catch(error => {
           console.warn(`La sincronización pendiente de ${rollName} todavía no pudo completarse.`, error);
@@ -852,6 +1254,7 @@ export class AdminDashboardPage implements OnDestroy {
     });
     this.loadingRollStatuses = false;
     this.ensurePendingItemsUseOpenRoll();
+    if (detectedRemoteClosure && !this.loadingOrders) void this.fetchOrdersAndLocalesFromDrive();
   }
 
   private ensurePendingItemsUseOpenRoll(): void {
@@ -867,6 +1270,11 @@ export class AdminDashboardPage implements OnDestroy {
     }
 
     pendingItems.forEach(item => {
+      const assignedRoll = String(item.roll || '').trim();
+      if (assignedRoll && Number(item.ctdEntr || 0) > 0) {
+        this.selectedRolls[item.rowIndex] = assignedRoll;
+        return;
+      }
       const selected = this.selectedRolls[item.rowIndex];
       if (!selected || this.isRollClosed(selected)) this.selectedRolls[item.rowIndex] = openRoll!;
     });
@@ -904,6 +1312,18 @@ export class AdminDashboardPage implements OnDestroy {
     if (items.length === 0) {
       this.firebaseSvc.utilsSvc.presentToast({ message: 'El roll todavía no contiene productos.', color: 'warning', duration: 2500, position: 'middle' });
       return;
+    }
+
+    if (!this.requiresRollUnitCorrection(rollName)) {
+      const partialItems = this.getItemsInRoll(rollName).filter(item => this.getPendingAmount(item) > 0);
+      if (partialItems.length > 0) {
+        const firstItem = partialItems[0];
+        this.firebaseSvc.utilsSvc.presentToast({
+          message: `No se puede cerrar ${rollName}: faltan ${this.getPendingAmount(firstItem)} ${firstItem.ump || 'UN'} de ${firstItem.textoBreve}${partialItems.length > 1 ? ` y hay ${partialItems.length - 1} SKU incompletos más` : ''}.`,
+          color: 'warning', duration: 5000, position: 'middle'
+        });
+        return;
+      }
     }
 
     let preview: PickingRollConversionPreview;
@@ -1132,8 +1552,14 @@ export class AdminDashboardPage implements OnDestroy {
 
   // CONFIRMAR PICKING DE UN ITEM
   confirmPickItem(item: any): void {
-    const amountToPick = Number(this.pickedAmounts[item.rowIndex]);
-    const rollSelected = this.selectedRolls[item.rowIndex] || 'Roll 1';
+    const rowIndex = Number(item.rowIndex);
+    const amountToAdd = Number(this.pickedAmounts[item.rowIndex]);
+    const previousPickedAmount = Math.max(0, Number(item.ctdEntr) || 0);
+    const previousRoll = String(item.roll || '').trim();
+    const rollSelected = this.selectedRolls[item.rowIndex] || previousRoll || 'Roll 1';
+    const remainingAmount = this.getPendingAmount(item);
+
+    if (this.isPickItemUpdating(item)) return;
 
     if (this.loadingRollStatuses) {
       this.firebaseSvc.utilsSvc.presentToast({ message: 'Estamos verificando el estado de los rolls.', color: 'medium', duration: 1800, position: 'middle' });
@@ -1145,26 +1571,36 @@ export class AdminDashboardPage implements OnDestroy {
       return;
     }
 
-    if (!amountToPick || amountToPick <= 0) {
-      this.firebaseSvc.utilsSvc.presentToast({ message: 'Ingresa una cantidad válida mayor a 0', color: 'warning', duration: 2500, position: 'middle' });
+    if (!Number.isInteger(amountToAdd) || amountToAdd <= 0) {
+      this.firebaseSvc.utilsSvc.presentToast({ message: 'Ingresa una cantidad entera mayor a 0', color: 'warning', duration: 2500, position: 'middle' });
       return;
     }
 
-    if (amountToPick > item.ctdReparto) {
-      this.firebaseSvc.utilsSvc.presentToast({ message: `No puedes ingresar más de las ${item.ctdReparto} unidades solicitadas`, color: 'danger', duration: 3000, position: 'middle' });
+    if (amountToAdd > remainingAmount) {
+      this.firebaseSvc.utilsSvc.presentToast({ message: `Solo quedan ${remainingAmount} ${item.ump || 'UN'} pendientes`, color: 'danger', duration: 3000, position: 'middle' });
       return;
     }
 
-    const previousRoll = item.roll;
-    const previousPickedAmount = item.ctdEntr;
+    if (previousPickedAmount > 0 && previousRoll && rollSelected !== previousRoll) {
+      this.selectedRolls[item.rowIndex] = previousRoll;
+      this.firebaseSvc.utilsSvc.presentToast({
+        message: `Este producto ya tiene ${previousPickedAmount} ${item.ump || 'UN'} en ${previousRoll}. Debes completar el remanente en el mismo roll.`,
+        color: 'warning', duration: 4000, position: 'middle'
+      });
+      return;
+    }
+
+    const cumulativePickedAmount = previousPickedAmount + amountToAdd;
 
     // Actualiza la vista en el mismo ciclo del clic; la red queda en segundo plano.
     item.roll = rollSelected;
-    item.ctdEntr = amountToPick;
+    item.ctdEntr = cumulativePickedAmount;
+    this.pickedAmounts[rowIndex] = this.getPendingAmount(item) || 1;
     this.ensureRollIsVisible(rollSelected);
+    this.updatingPickRows.add(rowIndex);
     this.beginPickSync();
 
-    void this.syncPickItem(item, amountToPick, rollSelected, previousRoll, previousPickedAmount, 'pick');
+    void this.syncPickItem(item, cumulativePickedAmount, rollSelected, previousRoll, previousPickedAmount, 'pick');
   }
 
   updatePickedItem(item: any): void {
@@ -1234,10 +1670,11 @@ export class AdminDashboardPage implements OnDestroy {
 
     item.roll = rollName;
     item.ctdEntr = amountToPick;
+    this.pickedAmounts[rowIndex] = this.getPendingAmount(item) || 1;
     delete this.editedPickedAmounts[rowIndex];
 
     if (operation === 'unpick') {
-      this.pickedAmounts[rowIndex] = Number(previousPickedAmount || item.ctdReparto || 1);
+      this.pickedAmounts[rowIndex] = this.getPendingAmount(item) || 1;
       this.selectedRolls[rowIndex] = previousRoll;
     }
 
@@ -1282,15 +1719,13 @@ export class AdminDashboardPage implements OnDestroy {
       }
       driveConfirmed = true;
 
+      const addedAmount = Math.max(0, amountToPick - Number(previousPickedAmount || 0));
+      const pendingAmount = this.getPendingAmount(item);
       const successMessage = operation === 'unpick'
         ? 'Producto devuelto a Pendientes. No se realizó ningún ajuste de inventario.'
         : operation === 'edit'
           ? `Cantidad actualizada a ${amountToPick} ${item.ump || 'UN'} en ${rollSelected}.`
-          : (item.inventory
-            ? `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. El stock se ajustará al cerrar el picking.`
-            : (item.inventoryLookupCompleted
-              ? `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. SKU sin registro ni ubicación: no descontará stock.`
-              : `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. El inventario se verificará al cerrar.`));
+          : `¡Guardado! Se agregaron ${addedAmount} ${item.ump || 'UN'} a ${rollSelected}. Total pickeado: ${amountToPick}.${pendingAmount > 0 ? ` Quedan ${pendingAmount} pendientes.` : ' Línea completada.'}`;
 
       this.firebaseSvc.utilsSvc.presentToast({
         message: successMessage,
@@ -1302,6 +1737,7 @@ export class AdminDashboardPage implements OnDestroy {
       if (!driveConfirmed) {
         item.roll = previousRoll;
         item.ctdEntr = previousPickedAmount;
+        this.pickedAmounts[Number(item.rowIndex)] = this.getPendingAmount(item) || 1;
         this.firebaseSvc.utilsSvc.presentToast({
           message: operation === 'unpick'
             ? 'No se pudo despickear en Google Sheets. El producto permanece en el roll.'
@@ -1345,11 +1781,12 @@ export class AdminDashboardPage implements OnDestroy {
   exportCSV() {
     if (this.products.length === 0) return;
 
-    const headers = ['Articulo SAP', 'Descripcion/Producto', 'Codigo EAN', 'Codigo DUN14', 'Ubicacion Rack', 'Stock (Unidades)', 'Unidades por Caja', 'Stock Equivalente (Cajas)'];
+    const headers = ['Articulo SAP', 'Descripcion/Producto', 'Codigo EAN', 'Codigo DUN14', 'Ubicacion Acopio', 'Stock Acopio (Unidades)', 'Unidades por Caja', 'Stock Acopio Equivalente (Cajas)', 'Stock DarkStore (Unidades)', 'Referencia UME/S SAP', 'Fecha Stock DarkStore'];
 
     const rows = this.products.map(p => {
       const unitsPerBox = p.unitsPerBox || 1;
       const boxesEquivalent = (p.stock / unitsPerBox).toFixed(1);
+      const darkStoreItem = this.getDarkStoreStockForProduct(p);
       return [
         p.sap,
         `"${p.name.replace(/"/g, '""')}"`,
@@ -1358,7 +1795,10 @@ export class AdminDashboardPage implements OnDestroy {
         p.location,
         p.stock,
         unitsPerBox,
-        boxesEquivalent
+        boxesEquivalent,
+        darkStoreItem?.stockFreeUse ?? 'Sin dato',
+        darkStoreItem?.salesUom || darkStoreItem?.orderUom || '-',
+        darkStoreItem?.snapshotDate || '-'
       ];
     });
 
@@ -1374,10 +1814,11 @@ export class AdminDashboardPage implements OnDestroy {
     const dateStamp = new Date().toISOString().split('T')[0];
 
     link.setAttribute('href', url);
-    link.setAttribute('download', `inventario_darkstore_${dateStamp}.csv`);
+    link.setAttribute('download', `inventario_acopio_y_darkstore_${dateStamp}.csv`);
     document.body.appendChild(link);
 
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
 }

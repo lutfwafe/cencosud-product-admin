@@ -1,0 +1,137 @@
+<app-header title="Alertas de Quiebre"></app-header>
+
+<ion-content class="replenishment-content" [scrollEvents]="true" (ionScroll)="onContentScroll($event)">
+  <ion-progress-bar *ngIf="loading || refreshing" type="indeterminate" color="primary"></ion-progress-bar>
+
+  <main class="replenishment-shell">
+    <section class="alert-hero">
+      <div>
+        <span class="hero-kicker">REPOSICIÓN DEL PASILLO DE ACOPIO</span>
+        <h1>Prioridades para buscar en DarkStore</h1>
+        <p>Solo se incluyen productos con ubicación asignada. Acopio se evalúa en cajas; DarkStore y tránsito siempre se muestran en unidades.</p>
+      </div>
+      <button type="button" class="refresh-button" (click)="loadData(true)" [disabled]="refreshing">
+        <ion-icon name="refresh-outline" [class.spinning]="refreshing"></ion-icon>
+        <span>Actualizar</span>
+      </button>
+      <div class="cutoff-chip">
+        <ion-icon name="time-outline"></ion-icon>
+        Stock DarkStore: {{ formatSnapshotDate(batch?.snapshotDate || '') }}
+      </div>
+    </section>
+
+    <section class="summary-grid" aria-label="Resumen de alertas">
+      <article class="summary-card critical">
+        <ion-icon name="alert-circle-outline"></ion-icon>
+        <div><span>Críticos</span><strong>{{ criticalCount }}</strong><small>0 a 3 cajas completas</small></div>
+      </article>
+      <article class="summary-card warning">
+        <ion-icon name="cube-outline"></ion-icon>
+        <div><span>Buscar reposición</span><strong>{{ replenishmentCount }}</strong><small>4 a 8 cajas completas</small></div>
+      </article>
+      <article class="summary-card available">
+        <ion-icon name="storefront-outline"></ion-icon>
+        <div><span>Con stock DarkStore</span><strong>{{ availableCount }}</strong><small>para buscar ahora</small></div>
+      </article>
+      <article class="summary-card transit">
+        <ion-icon name="swap-horizontal-outline"></ion-icon>
+        <div><span>Con tránsito</span><strong>{{ transitCount }}</strong><small>hacia el local</small></div>
+      </article>
+      <article class="summary-card stockout">
+        <ion-icon name="alert-circle-outline"></ion-icon>
+        <div><span>Quiebre de stock</span><strong>{{ darkStoreBreakCount }}</strong><small>DarkStore con 50 unds o menos</small></div>
+      </article>
+    </section>
+
+    <div class="source-warning" *ngIf="darkStoreUnavailable || !batch">
+      <ion-icon name="alert-circle-outline"></ion-icon>
+      <span>Las alertas del pasillo siguen disponibles, pero no se pudo obtener la referencia más reciente de Stock DarkStore.</span>
+    </div>
+
+    <div class="load-error" *ngIf="loadError">
+      <strong>{{ loadError }}</strong>
+      <button type="button" (click)="loadData(true)">Reintentar</button>
+    </div>
+
+    <section class="filters-card" *ngIf="!loadError">
+      <div class="search-field">
+        <ion-icon name="search-outline"></ion-icon>
+        <input [(ngModel)]="searchQuery" (input)="onSearch()" placeholder="Buscar SAP, producto o ubicación">
+        <button *ngIf="searchQuery" type="button" (click)="searchQuery = ''; onSearch()" aria-label="Limpiar búsqueda">×</button>
+      </div>
+
+      <div class="filter-row" aria-label="Filtrar criticidad">
+        <button type="button" [class.active]="severityFilter === 'all'" (click)="setSeverityFilter('all')">Todos <b>{{ alerts.length }}</b></button>
+        <button type="button" [class.active]="severityFilter === 'critical'" (click)="setSeverityFilter('critical')">Críticos <b>{{ criticalCount }}</b></button>
+        <button type="button" [class.active]="severityFilter === 'replenishment'" (click)="setSeverityFilter('replenishment')">Reposición <b>{{ replenishmentCount }}</b></button>
+        <button type="button" [class.active]="severityFilter === 'darkstore-break'" (click)="setSeverityFilter('darkstore-break')">Quiebre DarkStore <b>{{ darkStoreBreakCount }}</b></button>
+      </div>
+
+      <label class="source-select">
+        <span>Disponibilidad para reponer</span>
+        <select [(ngModel)]="sourceFilter" (change)="setSourceFilter(sourceFilter)">
+          <option value="all">Todas</option>
+          <option value="available">Con stock en DarkStore</option>
+          <option value="transit">Solo en tránsito</option>
+          <option value="unavailable">Sin disponibilidad</option>
+          <option value="no-data">Sin dato DarkStore</option>
+        </select>
+      </label>
+    </section>
+
+    <section class="alert-list" *ngIf="!loadError && visibleAlerts.length > 0">
+      <article class="stock-alert-card" *ngFor="let alert of visibleAlerts; trackBy: trackByAlert"
+        [class.is-critical]="alert.acopioSeverity === 'critical'" [class.is-darkstore-break]="alert.darkStoreBreak">
+        <div class="alert-card-head">
+          <div class="alert-badges">
+            <div *ngIf="alert.acopioSeverity" class="severity-badge" [attr.data-severity]="alert.acopioSeverity">
+              {{ alert.acopioSeverity === 'critical' ? 'CRÍTICO ACOPIO' : 'BUSCAR REPOSICIÓN' }}
+            </div>
+            <div *ngIf="alert.darkStoreBreak" class="severity-badge" data-severity="darkstore-break">QUIEBRE DARKSTORE</div>
+          </div>
+          <span class="sap-code">SAP {{ alert.sap }}</span>
+        </div>
+
+        <h2>{{ alert.name }}</h2>
+        <div class="location-line"><ion-icon name="location-outline"></ion-icon><strong>{{ alert.location }}</strong><span>Ubicación de acopio</span></div>
+
+        <div class="stock-comparison">
+          <div class="acopio-stock">
+            <span>Pasillo de acopio</span>
+            <strong>{{ alert.acopioWholeBoxes | number:'1.0-0' }} <small>CS completas</small></strong>
+            <em>{{ alert.acopioStock | number:'1.0-0' }} unds = {{ alert.acopioBoxes | number:'1.0-2' }} CS eq. · {{ alert.unitsPerBox | number:'1.0-0' }} unds/caja</em>
+          </div>
+          <div class="darkstore-stock" [class.low-stock]="alert.darkStoreBreak">
+            <span><ion-icon name="storefront-outline"></ion-icon> DarkStore</span>
+            <strong *ngIf="alert.darkStoreStock !== null; else noDarkStoreStock">{{ alert.darkStoreStock | number:'1.0-0' }} <small>unds</small></strong>
+            <ng-template #noDarkStoreStock><strong class="no-data">Sin dato</strong></ng-template>
+            <em>Corte {{ formatSnapshotDate(alert.snapshotDate) }}</em>
+          </div>
+          <div class="transit-stock">
+            <span><ion-icon name="swap-horizontal-outline"></ion-icon> Tránsito al local</span>
+            <strong *ngIf="alert.darkStoreTransit !== null; else noTransitStock">{{ alert.darkStoreTransit | number:'1.0-0' }} <small>unds</small></strong>
+            <ng-template #noTransitStock><strong class="no-data">Sin dato</strong></ng-template>
+            <em>Stock T.C.</em>
+          </div>
+        </div>
+
+        <div class="recommended-action" [attr.data-source]="alert.sourceStatus">
+          <ion-icon [name]="alert.sourceStatus === 'available' ? 'storefront-outline' : alert.sourceStatus === 'transit' ? 'swap-horizontal-outline' : 'alert-circle-outline'"></ion-icon>
+          <div><span>Acción sugerida</span><strong>{{ alert.actionLabel }}</strong></div>
+          <ion-icon name="arrow-forward-outline"></ion-icon>
+        </div>
+      </article>
+    </section>
+
+    <section class="empty-alerts" *ngIf="!loading && !loadError && visibleAlerts.length === 0">
+      <ion-icon name="cube-outline"></ion-icon>
+      <h2>{{ alerts.length === 0 ? 'Sin alertas de stock' : 'No hay coincidencias' }}</h2>
+      <p>{{ alerts.length === 0 ? 'Los productos ubicados tienen más de 8 cajas de acopio y más de 50 unidades en DarkStore.' : 'Cambia los filtros o la búsqueda para ver otras alertas.' }}</p>
+      <button *ngIf="alerts.length > 0" type="button" (click)="clearFilters()">Limpiar filtros</button>
+    </section>
+
+    <ion-infinite-scroll *ngIf="visibleAlerts.length < filteredAlerts.length" threshold="180px" (ionInfinite)="loadMore($event)">
+      <ion-infinite-scroll-content loadingSpinner="dots" loadingText="Cargando más alertas"></ion-infinite-scroll-content>
+    </ion-infinite-scroll>
+  </main>
+</ion-content>

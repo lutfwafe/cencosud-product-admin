@@ -8,10 +8,12 @@ import { Product } from 'src/app/models/product.model';
 import { addIcons } from 'ionicons';
 import {
   clipboardOutline, checkmarkDoneCircleOutline, layersOutline,
-  saveOutline, scanOutline, cubeOutline, refreshOutline, cloudOfflineOutline
+  saveOutline, scanOutline, cubeOutline, refreshOutline, cloudOfflineOutline, storefrontOutline
 } from 'ionicons/icons';
 import { NavScrollService } from 'src/app/services/nav-scroll.service';
 import { GoogleSheetsInventoryService } from 'src/app/services/google-sheets-inventory.service';
+import { GoogleSheetsDarkStoreStockService } from 'src/app/services/google-sheets-darkstore-stock.service';
+import { GOOGLE_SHEETS_WEB_APP_URL } from 'src/app/services/google-sheets.config';
 
 type AuditProduct = Product & { id: string };
 
@@ -24,11 +26,12 @@ type AuditProduct = Product & { id: string };
 export class AuditPage {
   utilsSvc = inject(Utils);
   private inventorySvc = inject(GoogleSheetsInventoryService);
+  private darkStoreStockSvc = inject(GoogleSheetsDarkStoreStockService);
   private navScrollSvc = inject(NavScrollService);
   private lastScrollTop = 0;
   private scrollDownStartTop = 0;
 
-  GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbyWD_z8xRMH2VLctObdsL7SMYHDmSnyNC1jzCnPwmXoyTCXMqbU-DuPZvxxAzPPSDeh/exec';
+  readonly GOOGLE_URL = GOOGLE_SHEETS_WEB_APP_URL;
 
   rackList: string[] = [];
   selectedRack: string = '';
@@ -41,12 +44,15 @@ export class AuditPage {
   loading: boolean = false;
   isSyncing: boolean = false;
   loadError: string = '';
+  darkStoreStockDate: string = '';
+  darkStoreStockUnavailable: boolean = false;
   private syncingProductIds = new Set<string>();
+  private loadingRequest = false;
 
   constructor() {
     addIcons({
       clipboardOutline, checkmarkDoneCircleOutline, layersOutline,
-      saveOutline, scanOutline, cubeOutline, refreshOutline, cloudOfflineOutline
+      saveOutline, scanOutline, cubeOutline, refreshOutline, cloudOfflineOutline, storefrontOutline
     });
   }
 
@@ -75,33 +81,42 @@ export class AuditPage {
     this.lastScrollTop = scrollTop;
   }
 
-  async loadAuditData(): Promise<void> {
-    if (this.loading) return;
-    this.loading = true;
+  async loadAuditData(forceRefresh = false): Promise<void> {
+    if (this.loadingRequest) return;
+    this.loadingRequest = true;
+    this.loading = this.rackList.length === 0 || this.inventorySvc.getCurrentValue().length === 0;
     this.loadError = '';
+    this.darkStoreStockUnavailable = false;
 
     try {
       const { CapacitorHttp } = await import('@capacitor/core');
+      const slotsRequest = !forceRefresh && this.rackList.length > 0
+        ? Promise.resolve(null)
+        : CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getSlots` });
       const [slotsResponse, inventoryProducts] = await Promise.all([
-        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getSlots` }),
-        this.inventorySvc.loadInventory(true)
+        slotsRequest,
+        this.inventorySvc.loadInventory(forceRefresh)
       ]);
 
-      this.assertSuccessfulResponse(slotsResponse, 'ubicaciones');
+      if (slotsResponse) {
+        this.assertSuccessfulResponse(slotsResponse, 'ubicaciones');
+        const slotsData = this.parseResponseData(slotsResponse.data);
+        if (!Array.isArray(slotsData)) {
+          throw new Error('La hoja slots no devolvió una lista válida.');
+        }
 
-      const slotsData = this.parseResponseData(slotsResponse.data);
-      if (!Array.isArray(slotsData)) {
-        throw new Error('La hoja slots no devolvió una lista válida.');
+        const sheetRacks = slotsData
+          .map(item => this.readSheetValue(item, ['location', 'ubicacion', 'rack']))
+          .map(value => this.normalizeLocation(value))
+          .filter(Boolean);
+        this.rackList = Array.from(new Set(sheetRacks))
+          .sort((a, b) => a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' }));
       }
 
-      const sheetRacks = slotsData
-        .map(item => this.readSheetValue(item, ['location', 'ubicacion', 'rack']))
-        .map(value => this.normalizeLocation(value))
-        .filter(Boolean);
-      this.rackList = Array.from(new Set(sheetRacks))
-        .sort((a, b) => a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' }));
-
-      this.allProducts = inventoryProducts
+      const darkStoreBatch = this.darkStoreStockSvc.getCurrentBatch();
+      this.darkStoreStockDate = darkStoreBatch?.snapshotDate || '';
+      const productsWithDarkStoreStock = this.darkStoreStockSvc.enrichProducts(inventoryProducts, darkStoreBatch);
+      this.allProducts = productsWithDarkStoreStock
         .filter(product => Boolean(this.normalizeSap(product.sap)) && Boolean(this.normalizeLocation(product.location)))
         .map((product, index) => ({
           ...product,
@@ -115,6 +130,16 @@ export class AuditPage {
         this.selectedRack = '';
       }
       this.filterByRack();
+
+      void this.darkStoreStockSvc.loadLatest(false).then(batch => {
+        this.darkStoreStockUnavailable = false;
+        this.darkStoreStockDate = batch?.snapshotDate || '';
+        this.allProducts = this.darkStoreStockSvc.enrichProducts(this.allProducts, batch) as AuditProduct[];
+        this.filterByRack();
+      }).catch(error => {
+        console.warn('No se pudo cargar la referencia de stock DarkStore en Auditoría', error);
+        this.darkStoreStockUnavailable = true;
+      });
     } catch (error: any) {
       console.error('No se pudo cargar Auditoría desde Google Sheets', error);
       this.rackList = [];
@@ -127,6 +152,7 @@ export class AuditPage {
       });
     } finally {
       this.loading = false;
+      this.loadingRequest = false;
     }
   }
 
@@ -171,6 +197,11 @@ export class AuditPage {
     return product.id;
   }
 
+  formatSnapshotDate(value: string | undefined): string {
+    const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : 'Sin carga';
+  }
+
   async confirmAudit(product: AuditProduct) {
     if (this.syncingProductIds.has(product.id)) return;
 
@@ -187,7 +218,7 @@ export class AuditPage {
     const diff = finalPhysCount - currentStock;
     if (diff === 0) {
       this.utilsSvc.presentToast({
-        message: '✅ Stock cuadrado. Sin diferencias.',
+        message: '✅ Stock de acopio cuadrado. Sin diferencias.',
         color: 'success', duration: 2000, position: 'middle'
       });
       this.physicalCounts[product.id] = null;
@@ -219,7 +250,7 @@ export class AuditPage {
       this.applyLocalStock(product.id, finalPhysCount);
       this.physicalCounts[product.id] = null;
       this.utilsSvc.presentToast({
-        message: `Ajuste guardado en Google Sheets: ${isPositive ? '+' : '-'}${amount} unidades.`,
+        message: `Ajuste de acopio guardado en Google Sheets: ${isPositive ? '+' : '-'}${amount} unidades.`,
         color: isPositive ? 'success' : 'warning', duration: 2500, position: 'middle'
       });
     } catch (error: any) {

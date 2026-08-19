@@ -1,72 +1,184 @@
-<ion-menu contentId="main-content" type="overlay">
-  <ion-header class="ion-no-border">
+<ion-menu
+  menuId="main-menu"
+  contentId="main-content"
+  type="overlay"
+  class="operations-menu"
+>
+  <ion-header class="ion-no-border menu-header">
     <ion-toolbar class="brand-toolbar">
       <div class="menu-brand">
-        <div class="menu-brand-mark">
+        <div class="menu-brand-mark" aria-hidden="true">
           <ion-icon name="cube-outline"></ion-icon>
         </div>
+
         <div class="menu-brand-copy">
           <strong>Dark<span>Store</span></strong>
           <small>Centro de operaciones</small>
         </div>
+
+        <ion-menu-toggle auto-hide="false" class="menu-close-toggle">
+          <button
+            type="button"
+            class="menu-close-button"
+            aria-label="Cerrar menú"
+          >
+            <ion-icon name="chevron-back-outline" aria-hidden="true"></ion-icon>
+          </button>
+        </ion-menu-toggle>
       </div>
     </ion-toolbar>
   </ion-header>
 
-  <ion-content class="ion-padding-top">
-    <ion-list lines="none" style="background: transparent;">
+  <ion-content class="menu-content">
+    <div class="menu-body">
+      <section class="menu-section" aria-labelledby="operations-menu-title">
+        <p id="operations-menu-title" class="menu-section-label">Menú</p>
 
-      <ion-menu-toggle auto-hide="false">
-        <ion-item routerLink="/main/home" routerDirection="root" detail="false"
-          style="--border-radius: 12px; margin: 4px 10px;">
-          <ion-icon color="primary" slot="start" name="home-outline"></ion-icon>
-          <ion-label style="font-weight: 600; color: var(--ion-color-dark);">Panel de Inventario</ion-label>
-        </ion-item>
-      </ion-menu-toggle>
+        <nav class="menu-navigation" aria-label="Operación DarkStore">
+          <ion-menu-toggle auto-hide="false">
+            <ion-item
+              class="menu-entry"
+              routerLink="/main/home"
+              routerDirection="root"
+              routerLinkActive="is-active"
+              [routerLinkActiveOptions]="{ exact: true }"
+              ariaCurrentWhenActive="page"
+              detail="false"
+              lines="none"
+            >
+              <span slot="start" class="menu-entry-icon menu-entry-icon--home">
+                <ion-icon name="home-outline" aria-hidden="true"></ion-icon>
+              </span>
+              <ion-label>Panel de Inventario</ion-label>
+              <span slot="end" class="menu-active-dot" aria-hidden="true"></span>
+            </ion-item>
+          </ion-menu-toggle>
 
-      <ion-menu-toggle auto-hide="false">
-        <ion-item (click)="openStockMovement()" button detail="false" style="--border-radius: 12px; margin: 4px 10px;">
-          <ion-icon color="success" slot="start" name="cube-outline"></ion-icon>
-          <ion-label style="font-weight: 600; color: var(--ion-color-dark);">Movimientos de Stock</ion-label>
-        </ion-item>
-      </ion-menu-toggle>
+          <ion-menu-toggle auto-hide="false">
+            <ion-item
+              class="menu-entry"
+              routerLink="/main/replenishment"
+              routerDirection="root"
+              routerLinkActive="is-active"
+              ariaCurrentWhenActive="page"
+              detail="false"
+              lines="none"
+            >
+              <span slot="start" class="menu-entry-icon menu-entry-icon--alerts">
+                <ion-icon name="alert-circle-outline" aria-hidden="true"></ion-icon>
+              </span>
+              <ion-label>Alertas de Quiebre</ion-label>
+              <span slot="end" class="menu-count-badge" *ngIf="stockAlertCount > 0">{{ stockAlertCount }}</span>
+              <span slot="end" class="menu-active-dot" aria-hidden="true"></span>
+            </ion-item>
+          </ion-menu-toggle>
 
-      <ion-menu-toggle auto-hide="false">
-        <ion-item routerLink="/main/history" routerDirection="root" detail="false"
-          style="--border-radius: 12px; margin: 4px 10px;">
-          <ion-icon color="warning" slot="start" name="analytics-outline"></ion-icon>
-          <ion-label style="font-weight: 600; color: var(--ion-color-dark);">Historial de Movimientos</ion-label>
-        </ion-item>
-      </ion-menu-toggle>
+          <ion-menu-toggle auto-hide="false">
+            <ion-item
+              class="menu-entry"
+              (click)="openStockMovement()"
+              [disabled]="openingStockMovement"
+              button
+              detail="false"
+              lines="none"
+              aria-label="Abrir movimientos de stock"
+            >
+              <span slot="start" class="menu-entry-icon menu-entry-icon--stock">
+                <ion-icon name="cube-outline" aria-hidden="true"></ion-icon>
+              </span>
+              <ion-label>Movimientos de Stock</ion-label>
+            </ion-item>
+          </ion-menu-toggle>
 
-      <ion-menu-toggle auto-hide="false">
-        <ion-item routerLink="/main/audit" routerDirection="root" detail="false"
-          style="--border-radius: 12px; margin: 4px 10px;">
-          <ion-icon color="secondary" slot="start" name="clipboard-outline"></ion-icon>
-          <ion-label style="font-weight: 600; color: var(--ion-color-dark);">Auditoría por Rack</ion-label>
-        </ion-item>
-      </ion-menu-toggle>
+          <ion-menu-toggle auto-hide="false">
+            <ion-item
+              class="menu-entry"
+              routerLink="/main/history"
+              routerDirection="root"
+              routerLinkActive="is-active"
+              ariaCurrentWhenActive="page"
+              detail="false"
+              lines="none"
+            >
+              <span slot="start" class="menu-entry-icon menu-entry-icon--history">
+                <ion-icon name="analytics-outline" aria-hidden="true"></ion-icon>
+              </span>
+              <ion-label>Historial de Movimientos</ion-label>
+              <span slot="end" class="menu-active-dot" aria-hidden="true"></span>
+            </ion-item>
+          </ion-menu-toggle>
 
-      <!-- 🚚 NUEVA SECCIÓN: Gestión de Pedidos -->
-      <ion-menu-toggle auto-hide="false">
-        <ion-item routerLink="/main/pedidos" routerDirection="root" detail="false"
-          style="--border-radius: 12px; margin: 4px 10px;">
-          <ion-icon color="tertiary" slot="start" name="receipt-outline"></ion-icon>
-          <ion-label style="font-weight: 600; color: var(--ion-color-dark);">Gestión de Pedidos</ion-label>
-        </ion-item>
-      </ion-menu-toggle>
+          <ion-menu-toggle auto-hide="false">
+            <ion-item
+              class="menu-entry"
+              routerLink="/main/audit"
+              routerDirection="root"
+              routerLinkActive="is-active"
+              ariaCurrentWhenActive="page"
+              detail="false"
+              lines="none"
+            >
+              <span slot="start" class="menu-entry-icon menu-entry-icon--audit">
+                <ion-icon name="clipboard-outline" aria-hidden="true"></ion-icon>
+              </span>
+              <ion-label>Auditoría por Rack</ion-label>
+              <span slot="end" class="menu-active-dot" aria-hidden="true"></span>
+            </ion-item>
+          </ion-menu-toggle>
 
-      <div style="border-top: 1px solid #e2e8f0; margin: 15px 20px;"></div>
-
-      <ion-menu-toggle auto-hide="false">
-        <ion-item (click)="signOut()" button detail="false" style="--border-radius: 12px; margin: 4px 10px;">
-          <ion-icon color="danger" slot="start" name="log-out-outline"></ion-icon>
-          <ion-label style="font-weight: 600; color: var(--ion-color-danger);">Cerrar Sesión</ion-label>
-        </ion-item>
-      </ion-menu-toggle>
-
-    </ion-list>
+          <ion-menu-toggle auto-hide="false">
+            <ion-item
+              class="menu-entry"
+              routerLink="/main/pedidos"
+              routerDirection="root"
+              routerLinkActive="is-active"
+              ariaCurrentWhenActive="page"
+              detail="false"
+              lines="none"
+            >
+              <span slot="start" class="menu-entry-icon menu-entry-icon--orders">
+                <ion-icon name="receipt-outline" aria-hidden="true"></ion-icon>
+              </span>
+              <ion-label>Gestión de Pedidos</ion-label>
+              <span slot="end" class="menu-active-dot" aria-hidden="true"></span>
+            </ion-item>
+          </ion-menu-toggle>
+        </nav>
+      </section>
+    </div>
   </ion-content>
+
+  <ion-footer class="ion-no-border menu-footer">
+    <div class="menu-account">
+      <p class="menu-section-label">Cuenta</p>
+
+      <div class="menu-user-card">
+        <div class="menu-user-avatar" aria-hidden="true">{{ userInitial() }}</div>
+        <div class="menu-user-copy">
+          <strong>{{ user()?.name || user()?.email || 'Usuario DarkStore' }}</strong>
+          <span>{{ userRoleLabel() }}</span>
+        </div>
+      </div>
+
+      <div class="menu-divider" aria-hidden="true"></div>
+
+      <ion-menu-toggle auto-hide="false">
+        <ion-item
+          class="menu-entry menu-entry--logout"
+          (click)="signOut()"
+          button
+          detail="false"
+          lines="none"
+          aria-label="Cerrar sesión"
+        >
+          <span slot="start" class="menu-entry-icon">
+            <ion-icon name="log-out-outline" aria-hidden="true"></ion-icon>
+          </span>
+          <ion-label>Cerrar sesión</ion-label>
+        </ion-item>
+      </ion-menu-toggle>
+    </div>
+  </ion-footer>
 </ion-menu>
 
 <div class="ion-page" id="main-content">
@@ -77,7 +189,7 @@
       <ion-icon name="home-outline"></ion-icon>
       <span>Inicio</span>
     </a>
-    <button type="button" (click)="openStockMovement()">
+    <button type="button" (click)="openStockMovement()" [disabled]="openingStockMovement">
       <ion-icon name="cube-outline"></ion-icon>
       <span>Stock</span>
     </button>

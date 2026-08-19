@@ -22,7 +22,7 @@
 
         <div *ngIf="loading"
           style="display: flex; align-items: center; gap: 10px; margin-top: 10px; color: var(--ion-color-medium); font-size: 0.8rem;">
-          <ion-spinner name="dots"></ion-spinner> Cargando ubicaciones e inventario desde Google Sheets...
+          <ion-spinner name="dots"></ion-spinner> Cargando ubicaciones y referencias de stock desde Google Sheets...
         </div>
       </ion-card-content>
     </ion-card>
@@ -33,7 +33,7 @@
         <ion-icon name="cloud-offline-outline" color="danger" style="font-size: 38px;"></ion-icon>
         <h3 style="margin: 8px 0; color: #991b1b; font-weight: 800;">No se pudo cargar Auditoría</h3>
         <p style="color: #7f1d1d;">{{ loadError }}</p>
-        <ion-button fill="outline" color="danger" (click)="loadAuditData()">
+        <ion-button fill="outline" color="danger" (click)="loadAuditData(true)">
           <ion-icon slot="start" name="refresh-outline"></ion-icon>
           Reintentar
         </ion-button>
@@ -70,7 +70,7 @@
             style="background: #f8fafc; padding: 12px 15px; border-radius: 12px; margin-bottom: 15px; border: 1px dashed #cbd5e1;">
             <div
               style="font-size: 0.75rem; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;">
-              Stock Teórico Google Sheets
+              Stock teórico del pasillo de acopio
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
@@ -96,6 +96,31 @@
             </div>
           </div>
 
+          <div
+            style="display: flex; align-items: center; gap: 12px; margin-bottom: 15px; padding: 12px 15px; border: 1px solid #fde68a; border-radius: 12px; color: #92400e; background: #fffbeb;">
+            <ion-icon name="storefront-outline" style="flex: 0 0 auto; font-size: 1.4rem;"></ion-icon>
+            <div style="min-width: 0; flex: 1;">
+              <span style="display: block; font-size: .68rem; font-weight: 800; letter-spacing: .4px; text-transform: uppercase;">
+                Stock general DarkStore · solo referencia
+              </span>
+              <strong *ngIf="p.darkStoreStock !== null && p.darkStoreStock !== undefined; else noDarkStoreAuditStock"
+                style="display: block; margin-top: 3px; font-size: 1.18rem;">
+                {{ p.darkStoreStock | number:'1.0-0' }} unidades
+              </strong>
+              <ng-template #noDarkStoreAuditStock>
+                <strong style="display: block; margin-top: 3px; color: #64748b;">Sin dato para este SAP</strong>
+              </ng-template>
+              <small style="display: block; margin-top: 2px; color: #a16207;">
+                Corte {{ formatSnapshotDate(p.darkStoreStockDate || darkStoreStockDate) }}
+              </small>
+            </div>
+          </div>
+
+          <p *ngIf="darkStoreStockUnavailable"
+            style="margin: -7px 0 15px; color: #b45309; font-size: .7rem; line-height: 1.4;">
+            No fue posible actualizar el corte DarkStore. Si existe un dato anterior se muestra con su fecha.
+          </p>
+
           <ion-segment [(ngModel)]="auditModes[p.id!]" [disabled]="isProductSyncing(p)" mode="ios"
             style="margin-bottom: 15px; background: #f1f5f9;">
             <ion-segment-button value="boxes">
@@ -112,14 +137,14 @@
             <ion-input type="number" [(ngModel)]="physicalCounts[p.id!]"
               [disabled]="isProductSyncing(p)"
               [placeholder]="auditModes[p.id!] === 'boxes' ? 'Ej: 5' : 'Ej: 60'"
-              [label]="auditModes[p.id!] === 'boxes' ? 'Stock Físico (Cajas)' : 'Stock Físico (Unds)'"
+              [label]="auditModes[p.id!] === 'boxes' ? 'Conteo físico acopio (Cajas)' : 'Conteo físico acopio (Unds)'"
               labelPlacement="floating" style="font-weight: bold; font-size: 1.1rem;" min="0"></ion-input>
           </ion-item>
 
           <div *ngIf="getEquivalentUnits(p) !== null">
             <p style="font-size: 0.9rem; font-weight: bold; text-align: right; margin: 10px 0 5px 0;"
               [ngStyle]="{'color': (getEquivalentUnits(p)! - (p.stock || 0)) > 0 ? '#10b981' : ((getEquivalentUnits(p)! - (p.stock || 0)) < 0 ? '#ef4444' : '#64748b')}">
-              Diferencia Neta: {{ (getEquivalentUnits(p)! - (p.stock || 0)) > 0 ? '+' : '' }}{{ getEquivalentUnits(p)! -
+              Diferencia del acopio: {{ (getEquivalentUnits(p)! - (p.stock || 0)) > 0 ? '+' : '' }}{{ getEquivalentUnits(p)! -
               (p.stock || 0) }} unds
             </p>
           </div>
@@ -127,7 +152,7 @@
           <ion-button (click)="confirmAudit(p)" expand="block" mode="ios" color="primary"
             [disabled]="getEquivalentUnits(p) === null || isProductSyncing(p)"
             style="margin-top: 15px; --border-radius: 10px; height: 48px;">
-            {{ isProductSyncing(p) ? 'Guardando...' : 'Guardar Ajuste' }}
+            {{ isProductSyncing(p) ? 'Guardando...' : 'Guardar ajuste de acopio' }}
             <ion-spinner *ngIf="isProductSyncing(p)" slot="end" name="dots"></ion-spinner>
             <ion-icon *ngIf="!isProductSyncing(p)" slot="end" name="save-outline"></ion-icon>
           </ion-button>

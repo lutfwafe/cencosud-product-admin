@@ -8,4 +8,9 @@ export interface Product {
     stock: number;
     unitsPerBox: number;
     category?: 'seco' | 'nonfood' | 'congelado' | 'refrigerado' | string;
+    darkStoreStock?: number | null;
+    darkStoreStockTransfer?: number | null;
+    darkStoreStockUom?: string;
+    darkStoreStockDate?: string;
+    darkStoreStockImportedAt?: string;
 }

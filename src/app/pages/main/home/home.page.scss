@@ -61,7 +61,7 @@
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 18px;
 }
@@ -91,6 +91,16 @@
   background: linear-gradient(145deg, #4f46e5, #312e81);
 }
 
+.darkstore-card {
+  color: #fff;
+  background: linear-gradient(145deg, #b45309, #92400e);
+}
+
+.break-card {
+  color: #fff;
+  background: linear-gradient(145deg, #dc2626, #991b1b);
+}
+
 .stat-info {
   min-width: 0;
 
@@ -110,6 +120,14 @@
     font-size: 1.45rem;
     font-weight: 850;
     letter-spacing: -0.5px;
+  }
+
+  > small {
+    display: block;
+    margin-top: 4px;
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 0.62rem;
+    font-weight: 650;
   }
 }
 
@@ -300,6 +318,55 @@
 
 .boxes-metric strong { color: #334155; }
 
+.darkstore-stock-reference {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 12px;
+  margin-top: 9px;
+  padding: 10px 12px;
+  border: 1px solid #fde68a;
+  border-radius: 13px;
+  background: #fffbeb;
+
+  > div {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+  }
+
+  small,
+  span,
+  em {
+    font-size: 0.6rem;
+    font-style: normal;
+  }
+
+  > div small { color: #92400e; font-weight: 850; text-transform: uppercase; }
+  > div span { margin-top: 2px; color: #a16207; }
+  > strong { color: #92400e; font-size: 0.92rem; text-align: right; }
+  > strong small { color: #a16207; font-weight: 700; }
+  > em { grid-column: 2; color: #a16207; text-align: right; }
+
+  &.without-data {
+    border-color: #e2e8f0;
+    background: #f8fafc;
+
+    > div small,
+    > strong { color: #64748b; }
+    > div span { color: #94a3b8; }
+  }
+
+  &.low-stock {
+    border-color: #fecaca;
+    background: #fff1f2;
+
+    > div small,
+    > strong { color: #b91c1c; }
+    > div span { color: #dc2626; }
+  }
+}
+
 .product-actions {
   display: flex;
   justify-content: flex-end;
@@ -317,6 +384,8 @@
     background: #eef2ff;
     font-size: 0.69rem;
     font-weight: 750;
+
+    &:disabled { cursor: wait; opacity: 0.55; }
   }
 
   .danger-action { color: #be123c; background: #fff1f2; }
@@ -357,9 +426,13 @@ ion-fab-button {
   }
 
   .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     margin-bottom: 16px;
   }
+
+  .profits-card,
+  .break-card { grid-column: 1 / -1; }
 
   .stat-card ion-card-content { padding: 12px; }
   .stat-info .stat-label { font-size: 0.56rem; letter-spacing: 0; }
@@ -378,4 +451,8 @@ ion-fab-button {
     bottom: 82px;
     right: 4px;
   }
+}
+.product-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 300px;
 }

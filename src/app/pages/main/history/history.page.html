@@ -23,10 +23,55 @@
         </div>
       </section>
 
+      <section class="darkstore-history-panel" aria-label="Historial de cargas de stock DarkStore">
+        <div class="darkstore-history-heading">
+          <div>
+            <span class="panel-kicker">STOCK GENERAL DARKSTORE</span>
+            <h2>Cortes diarios cargados desde Backoffice</h2>
+          </div>
+          <ion-icon name="storefront-outline"></ion-icon>
+        </div>
+
+        <div class="darkstore-latest" *ngIf="darkStoreStockBatch as batch; else noDarkStoreBatch">
+          <div>
+            <span>Último corte</span>
+            <strong>{{ formatSnapshotDate(batch.snapshotDate) }}</strong>
+            <small>{{ batch.localName || 'DarkStore' }} · {{ batch.localCode || '—' }}</small>
+          </div>
+          <div>
+            <span>SKUs informados</span>
+            <strong>{{ batch.items.length | number }}</strong>
+            <small>Cortes diarios guardados en Google Sheets</small>
+          </div>
+        </div>
+
+        <ng-template #noDarkStoreBatch>
+          <div class="darkstore-empty">
+            <ion-icon [name]="darkStoreStockUnavailable ? 'cloud-offline-outline' : 'calendar-outline'"></ion-icon>
+            <span>{{ darkStoreStockUnavailable ? 'No se pudo consultar el stock DarkStore.' : 'Aún no existe una carga diaria de stock DarkStore.' }}</span>
+          </div>
+        </ng-template>
+
+        <div class="darkstore-import-list" *ngIf="darkStoreImports.length > 0">
+          <article *ngFor="let stockImport of darkStoreImports; trackBy: trackByImport">
+            <ion-icon name="calendar-outline"></ion-icon>
+            <div>
+              <strong>{{ formatSnapshotDate(stockImport.snapshotDate) }}</strong>
+              <span>{{ stockImport.localCode }} · {{ stockImport.itemCount }} SKU</span>
+            </div>
+            <small>{{ stockImport.importedAt | date:'dd/MM, HH:mm' }}</small>
+          </article>
+        </div>
+
+        <p class="darkstore-history-warning" *ngIf="darkStoreStockUnavailable && darkStoreStockBatch">
+          Se muestra la última carga disponible; no fue posible actualizar todo el historial.
+        </p>
+      </section>
+
       <section class="search-panel">
         <div class="search-box">
           <ion-icon name="search-outline"></ion-icon>
-          <input [(ngModel)]="searchQuery" (input)="generateChart()"
+          <input [(ngModel)]="searchQuery" (input)="onHistorySearch()"
             placeholder="Buscar por SAP, EAN, ubicación u operario" aria-label="Buscar movimientos">
           <button *ngIf="searchQuery" type="button" class="clear-search" (click)="clearSearch()" aria-label="Limpiar búsqueda">
             ×
@@ -93,7 +138,7 @@
         <div class="records-heading">
           <div>
             <span class="panel-kicker">REGISTRO OPERATIVO</span>
-            <h2>{{ searchQuery ? 'Resultados encontrados' : 'Todos los movimientos' }}</h2>
+            <h2>{{ searchQuery ? 'Resultados encontrados' : 'Últimos movimientos' }}</h2>
           </div>
           <span class="results-count">{{ filteredMovements.length }} registros</span>
         </div>
@@ -113,7 +158,7 @@
         </div>
 
         <div class="movement-list" *ngIf="filteredMovements.length > 0">
-          <article *ngFor="let m of filteredMovements" class="movement-row"
+          <article *ngFor="let m of visibleMovements; trackBy: trackByMovement" class="movement-row"
             [class.is-inbound]="isPositiveMovement(m)" [class.is-outbound]="!isPositiveMovement(m)">
             <div class="movement-icon">
               <ion-icon [name]="isPositiveMovement(m) ? 'arrow-down-outline' : 'arrow-up-outline'"></ion-icon>
@@ -139,11 +184,19 @@
 
             <div class="movement-value">
               <strong>{{ isPositiveMovement(m) ? '+' : '-' }}{{ m.amount | number }}</strong>
-              <span><ion-icon name="cube-outline"></ion-icon>Stock final {{ m.newStock | number }}</span>
+              <span><ion-icon name="cube-outline"></ion-icon>Stock final acopio {{ m.newStock | number }}</span>
             </div>
           </article>
         </div>
       </section>
+
+      <ion-infinite-scroll
+        *ngIf="visibleMovements.length < filteredMovements.length"
+        threshold="220px"
+        (ionInfinite)="loadMoreMovements($event)">
+        <ion-infinite-scroll-content loadingSpinner="crescent" loadingText="Cargando más movimientos…">
+        </ion-infinite-scroll-content>
+      </ion-infinite-scroll>
     </ng-container>
   </main>
 </ion-content>

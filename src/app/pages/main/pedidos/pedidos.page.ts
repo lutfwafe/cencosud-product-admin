@@ -1,4 +1,4 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { AlertController } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import {
@@ -17,6 +17,16 @@ import {
 } from 'src/app/services/firebase';
 import { NavScrollService } from 'src/app/services/nav-scroll.service';
 import { PickingRollSheetsSyncService } from 'src/app/services/picking-roll-sheets-sync.service';
+import { GoogleSheetsDarkStoreStockService } from 'src/app/services/google-sheets-darkstore-stock.service';
+import { GOOGLE_SHEETS_WEB_APP_URL } from 'src/app/services/google-sheets.config';
+import { GoogleSheetsInventoryService } from 'src/app/services/google-sheets-inventory.service';
+
+interface PickingDarkStoreStockDetails {
+  stockFreeUse: number;
+  stockTransfer: number;
+  salesUom: string;
+  snapshotDate: string;
+}
 
 interface PickingInventoryDetails {
   ean: string;
@@ -38,8 +48,8 @@ interface JumboImageCacheEntry {
   styleUrls: ['./pedidos.page.scss'],
   standalone: false
 })
-export class PedidosPage implements OnInit {
-  GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbyWD_z8xRMH2VLctObdsL7SMYHDmSnyNC1jzCnPwmXoyTCXMqbU-DuPZvxxAzPPSDeh/exec';
+export class PedidosPage implements OnInit, OnDestroy {
+  readonly GOOGLE_URL = GOOGLE_SHEETS_WEB_APP_URL;
 
   loading: boolean = true;
   isSyncing: boolean = false;
@@ -58,6 +68,9 @@ export class PedidosPage implements OnInit {
   loadingRollStatuses: boolean = false;
   private rollClosures: { [rollName: string]: PickingRollClosure } = {};
   private rollStatusEpoch = 0;
+  private rollClosureUnsubscribe: (() => void) | null = null;
+  private watchedRollGroupCode = '';
+  private rollStatusRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Estados locales para los inputs de cada tarjeta
   pickedAmounts: { [rowIndex: number]: number } = {};
@@ -71,6 +84,7 @@ export class PedidosPage implements OnInit {
   private readonly JUMBO_IMAGE_CACHE_KEY = 'product_images_v2';
   private readonly JUMBO_IMAGE_CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
   private readonly JUMBO_IMAGE_MISS_TTL = 24 * 60 * 60 * 1000;
+  private loadingOrdersRequest = false;
 
   // Diccionario dinámico de nombres de locales
   localDictionary: { [code: string]: string } = {};
@@ -79,6 +93,8 @@ export class PedidosPage implements OnInit {
     private utilsSvc: Utils,
     private firebaseSvc: FirebaseService,
     private pickingRollSheetsSyncSvc: PickingRollSheetsSyncService,
+    private inventorySvc: GoogleSheetsInventoryService,
+    private darkStoreStockSvc: GoogleSheetsDarkStoreStockService,
     private navScrollSvc: NavScrollService,
     private alertController: AlertController
   ) {
@@ -99,6 +115,11 @@ export class PedidosPage implements OnInit {
   ionViewWillLeave() {
     this.resetBottomNav();
     this.imageSearchEpoch += 1;
+    this.stopWatchingRollClosures();
+  }
+
+  ngOnDestroy() {
+    this.stopWatchingRollClosures();
   }
 
   onContentScroll(event: any) {
@@ -124,73 +145,71 @@ export class PedidosPage implements OnInit {
   }
 
   async fetchOrdersAndLocalesFromDrive() {
-    this.loading = true;
+    if (this.loadingOrdersRequest) return;
+    this.loadingOrdersRequest = true;
+    this.loading = this.rawOrders.length === 0;
     try {
       const { CapacitorHttp } = await import('@capacitor/core');
+      const cacheBuster = Date.now();
 
-      // 1. Obtener catálogo de locales
-      try {
-        const resLocales = await CapacitorHttp.get({
-          url: `${this.GOOGLE_URL}?action=getLocales`
-        });
-        const localesData = typeof resLocales.data === 'string' ? JSON.parse(resLocales.data) : resLocales.data;
+      // Locales, pedidos e inventario se solicitan juntos. Antes los locales se
+      // esperaban primero y duplicaban el tiempo de entrada a esta pantalla.
+      const categoryBySap = new Map<string, string>();
+      const inventoryBySap = new Map<string, PickingInventoryDetails>();
+      const darkStoreBySap = new Map<string, PickingDarkStoreStockDetails>();
+      const imageBySap = new Map<string, string>();
+      const localesRequest = CapacitorHttp.get({
+        url: `${this.GOOGLE_URL}?action=getLocales&_=${cacheBuster}`
+      }).catch(error => {
+        console.warn('Error cargando locales:', error);
+        return null;
+      });
+      const [response, inventoryProducts, localesResponse] = await Promise.all([
+        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getOrders&_=${cacheBuster}` }),
+        this.inventorySvc.loadInventory(false),
+        localesRequest
+      ]);
 
+      if (localesResponse) {
+        const localesData = typeof localesResponse.data === 'string'
+          ? JSON.parse(localesResponse.data)
+          : localesResponse.data;
         if (Array.isArray(localesData)) {
           this.localDictionary = {};
           localesData.forEach((item: any) => {
-            if (item.centro && item.nombre) {
-              const cleanKey = String(item.centro).trim().toUpperCase();
-              this.localDictionary[cleanKey] = String(item.nombre).trim();
-            }
-          });
-        }
-      } catch (errLoc) {
-        console.warn('Error cargando locales:', errLoc);
-      }
-
-      // 2. Obtener pedidos y categorías exclusivamente desde Excel en Drive.
-      const categoryBySap = new Map<string, string>();
-      const inventoryBySap = new Map<string, PickingInventoryDetails>();
-      const imageBySap = new Map<string, string>();
-      let inventoryLookupCompleted = false;
-      const [response, inventoryResponse] = await Promise.all([
-        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getOrders` }),
-        CapacitorHttp.get({ url: `${this.GOOGLE_URL}?action=getInventory` }).catch(error => {
-          console.warn('No se pudo cargar el maestro de categorías desde Drive.', error);
-          return null;
-        })
-      ]);
-
-      if (inventoryResponse) {
-        const inventoryData = typeof inventoryResponse.data === 'string'
-          ? JSON.parse(inventoryResponse.data)
-          : inventoryResponse.data;
-
-        if (Array.isArray(inventoryData)) {
-          inventoryLookupCompleted = true;
-          inventoryData.forEach((inventoryItem: any) => {
-            const sap = this.normalizeSap(inventoryItem.sap ?? inventoryItem.articulo);
-            if (!sap) return;
-
-            const location = String(inventoryItem.location ?? inventoryItem.ubicacion ?? '').trim();
-            const stock = Number(inventoryItem.stock);
-            const rawUnitsPerBox = inventoryItem.unitsPerBox ?? inventoryItem.units_per_box ??
-              inventoryItem.unidadesPorCaja ?? inventoryItem.unidades_por_caja ?? inventoryItem.factorCaja;
-            const unitsPerBox = Number(rawUnitsPerBox);
-            const sheetImageUrl = this.getSheetImageUrl(inventoryItem);
-            categoryBySap.set(sap, this.normalizeCategory(inventoryItem.category ?? inventoryItem.categoria));
-            if (sheetImageUrl) imageBySap.set(sap, sheetImageUrl);
-            inventoryBySap.set(sap, {
-              ean: this.normalizeBarcode(inventoryItem.ean),
-              dun14: this.normalizeBarcode(inventoryItem.dun14),
-              location,
-              stock: Number.isFinite(stock) ? stock : 0,
-              unitsPerBox: Number.isFinite(unitsPerBox) && unitsPerBox > 0 ? unitsPerBox : null,
-              hasAssignedLocation: this.hasAssignedLocation(location)
-            });
+            if (!item.centro || !item.nombre) return;
+            this.localDictionary[String(item.centro).trim().toUpperCase()] = String(item.nombre).trim();
           });
         }
       }
+
+      const darkStoreBatch = this.darkStoreStockSvc.getCurrentBatch();
+
+      (darkStoreBatch?.items || []).forEach(item => {
+        darkStoreBySap.set(this.normalizeSap(item.sap), {
+          stockFreeUse: item.stockFreeUse,
+          stockTransfer: item.stockTransfer,
+          salesUom: item.salesUom || item.orderUom || '',
+          snapshotDate: item.snapshotDate
+        });
+      });
+
+      const inventoryLookupCompleted = Array.isArray(inventoryProducts);
+      inventoryProducts.forEach(inventoryItem => {
+        const sap = this.normalizeSap(inventoryItem.sap);
+        if (!sap) return;
+        const location = String(inventoryItem.location || '').trim();
+        const unitsPerBox = Number(inventoryItem.unitsPerBox);
+        categoryBySap.set(sap, this.normalizeCategory(inventoryItem.category));
+        inventoryBySap.set(sap, {
+          ean: this.normalizeBarcode(inventoryItem.ean),
+          dun14: this.normalizeBarcode(inventoryItem.dun14),
+          location,
+          stock: Number.isFinite(Number(inventoryItem.stock)) ? Number(inventoryItem.stock) : 0,
+          unitsPerBox: Number.isFinite(unitsPerBox) && unitsPerBox > 0 ? unitsPerBox : null,
+          hasAssignedLocation: this.hasAssignedLocation(location)
+        });
+      });
 
       const data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
       const latestOrderVersions = Array.isArray(data) ? this.getLatestOrderVersions(data) : [];
@@ -203,6 +222,7 @@ export class PedidosPage implements OnInit {
             ...item,
             category: categoryBySap.get(normalizedSap) || 'seco',
             inventory,
+            darkStoreStock: darkStoreBySap.get(normalizedSap) || null,
             inventoryLookupCompleted,
             productImageUrl: sheetImageUrl,
             productImageLoading: !sheetImageUrl
@@ -211,16 +231,24 @@ export class PedidosPage implements OnInit {
 
       // Inicializar valores por defecto para respuesta
       this.rawOrders.forEach(item => {
-        if (!this.pickedAmounts[item.rowIndex]) {
-          this.pickedAmounts[item.rowIndex] = item.ctdReparto || 1;
+        const remainingAmount = this.getPendingAmount(item);
+        const currentAmount = Number(this.pickedAmounts[item.rowIndex]);
+        if (!Number.isFinite(currentAmount) || currentAmount <= 0 || currentAmount > remainingAmount) {
+          this.pickedAmounts[item.rowIndex] = remainingAmount || 1;
         }
       });
 
       this.groupOrdersByLocal();
+
+      // Es informativo y se incorpora cuando llegue, sin retrasar los pedidos.
+      void this.darkStoreStockSvc.loadLatest(false)
+        .then(batch => this.applyDarkStoreStockToOrders(batch))
+        .catch(error => console.warn('No se pudo cargar la referencia de stock DarkStore.', error));
     } catch (error) {
       console.error('Error al sincronizar datos con Drive:', error);
     } finally {
       this.loading = false;
+      this.loadingOrdersRequest = false;
     }
   }
 
@@ -290,7 +318,10 @@ export class PedidosPage implements OnInit {
     this.activeRollsList = Array.from(usedRolls).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
     this.selectedLocalGroup.items.forEach((item: any) => {
-      if (!this.selectedRolls[item.rowIndex]) {
+      const assignedRoll = String(item.roll || '').trim();
+      if (assignedRoll && this.getPendingAmount(item) > 0) {
+        this.selectedRolls[item.rowIndex] = assignedRoll;
+      } else if (!this.selectedRolls[item.rowIndex]) {
         this.selectedRolls[item.rowIndex] = this.activeRollsList[0];
       }
     });
@@ -299,7 +330,47 @@ export class PedidosPage implements OnInit {
       this.selectedRollToInspect = this.activeRollsList[0];
     }
 
+    this.watchRollClosuresForSelectedGroup();
     void this.loadRollStatuses();
+  }
+
+  private applyDarkStoreStockToOrders(batch: ReturnType<GoogleSheetsDarkStoreStockService['getCurrentBatch']>): void {
+    const bySap = new Map<string, PickingDarkStoreStockDetails>();
+    (batch?.items || []).forEach(item => {
+      bySap.set(this.normalizeSap(item.sap), {
+        stockFreeUse: item.stockFreeUse,
+        stockTransfer: item.stockTransfer,
+        salesUom: item.salesUom || item.orderUom || '',
+        snapshotDate: item.snapshotDate
+      });
+    });
+    this.rawOrders.forEach(item => {
+      item.darkStoreStock = bySap.get(this.normalizeSap(item.articulo)) || null;
+    });
+  }
+
+  private watchRollClosuresForSelectedGroup(): void {
+    const groupCode = String(this.selectedLocalGroup?.codigo || '').trim().toUpperCase();
+    if (!groupCode || (this.rollClosureUnsubscribe && this.watchedRollGroupCode === groupCode)) return;
+
+    this.stopWatchingRollClosures();
+    this.watchedRollGroupCode = groupCode;
+    this.rollClosureUnsubscribe = this.firebaseSvc.watchPickingRollClosures(groupCode, () => {
+      if (groupCode !== String(this.selectedLocalGroup?.codigo || '').trim().toUpperCase()) return;
+      if (this.rollStatusRefreshTimer) clearTimeout(this.rollStatusRefreshTimer);
+      this.rollStatusRefreshTimer = setTimeout(() => {
+        this.rollStatusRefreshTimer = null;
+        void this.loadRollStatuses();
+      }, 75);
+    });
+  }
+
+  private stopWatchingRollClosures(): void {
+    this.rollClosureUnsubscribe?.();
+    this.rollClosureUnsubscribe = null;
+    this.watchedRollGroupCode = '';
+    if (this.rollStatusRefreshTimer) clearTimeout(this.rollStatusRefreshTimer);
+    this.rollStatusRefreshTimer = null;
   }
 
   onRollSelectChange(rowIndex: number, event: any) {
@@ -322,21 +393,31 @@ export class PedidosPage implements OnInit {
   }
 
   getPendingItems(items: any[]): any[] {
-    const pendingItems = (items || []).filter(item => !item.roll || item.roll.trim() === '');
+    const pendingItems = (items || []).filter(item => this.getPendingAmount(item) > 0);
     if (this.selectedCategory === 'todos') return pendingItems;
     return pendingItems.filter(item => this.normalizeCategory(item.category) === this.selectedCategory);
   }
 
   getPendingItemsCount(items: any[]): number {
-    return (items || []).filter(item => !item.roll || item.roll.trim() === '').length;
+    return (items || []).filter(item => this.getPendingAmount(item) > 0).length;
   }
 
   getCategoryCount(items: any[], category: string): number {
     const normalizedCategory = this.normalizeCategory(category);
     return (items || []).filter(item =>
-      (!item.roll || item.roll.trim() === '') &&
+      this.getPendingAmount(item) > 0 &&
       this.normalizeCategory(item.category) === normalizedCategory
     ).length;
+  }
+
+  getPendingAmount(item: any): number {
+    const requestedAmount = Math.max(0, Number(item?.ctdReparto) || 0);
+    const pickedAmount = Math.max(0, Number(item?.ctdEntr) || 0);
+    return Math.max(0, requestedAmount - pickedAmount);
+  }
+
+  hasPartialPicking(item: any): boolean {
+    return Number(item?.ctdEntr || 0) > 0 && this.getPendingAmount(item) > 0;
   }
 
   getCategoryColor(category: unknown): string {
@@ -364,6 +445,11 @@ export class PedidosPage implements OnInit {
       .trim()
       .replace(/\.0+$/, '')
       .replace(/^0+(?=\d)/, '');
+  }
+
+  formatDarkStoreDate(value: string | undefined): string {
+    const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : 'Sin carga';
   }
 
   private getLatestOrderVersions(orders: any[]): any[] {
@@ -505,12 +591,12 @@ export class PedidosPage implements OnInit {
           url: imageUrl,
           expiresAt: Date.now() + (imageUrl ? this.JUMBO_IMAGE_CACHE_TTL : this.JUMBO_IMAGE_MISS_TTL)
         };
-        this.saveJumboImageCache(cache);
       }
     };
 
     const concurrency = Math.min(3, pendingSaps.length);
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    if (epoch === this.imageSearchEpoch) this.saveJumboImageCache(cache);
   }
 
   private async findJumboImageBySap(sap: string): Promise<string> {
@@ -662,8 +748,7 @@ export class PedidosPage implements OnInit {
     const cache = this.getJumboImageCache();
     if (sap && cache[sap]) {
       delete cache[sap];
-      this.saveJumboImageCache(cache);
-    }
+      }
     item.productImageUrl = '';
     item.productImageLoading = false;
   }
@@ -679,6 +764,18 @@ export class PedidosPage implements OnInit {
 
   getRollTotalUnits(rollName: string): number {
     return this.getItemsInRoll(rollName).reduce((sum, item) => sum + Number(item.ctdEntr || 0), 0);
+  }
+
+  trackByLocal(_index: number, local: any): string {
+    return String(local?.codigo || `${local?.ce || ''}_${local?.proveedor || ''}`);
+  }
+
+  trackByOrder(index: number, item: any): string {
+    return String(item?.rowIndex || `${item?.docCompra || ''}_${item?.pos || ''}_${index}`);
+  }
+
+  trackByRoll(_index: number, rollName: string): string {
+    return rollName;
   }
 
   getRollPickedSummary(rollName: string): string {
@@ -762,10 +859,13 @@ export class PedidosPage implements OnInit {
 
     if (epoch !== this.rollStatusEpoch || groupCode !== String(this.selectedLocalGroup?.codigo || '')) return;
 
+    let detectedRemoteClosure = false;
     closures.forEach(({ rollName, closure }) => {
       if (!closure) return;
+      const wasClosed = this.rollStatuses[rollName] === 'closed';
       this.rollClosures[rollName] = closure;
       this.rollStatuses[rollName] = closure.status;
+      if (!wasClosed && closure.status === 'closed') detectedRemoteClosure = true;
       if (closure.status === 'closed' && (!closure.sheetsSynced || closure.sheetsSyncVersion < 2) && closure.movements.length > 0) {
         void this.syncClosedRollWithSheets(closure, false).catch(error => {
           console.warn(`La sincronización pendiente de ${rollName} todavía no pudo completarse.`, error);
@@ -774,6 +874,7 @@ export class PedidosPage implements OnInit {
     });
     this.loadingRollStatuses = false;
     this.ensurePendingItemsUseOpenRoll();
+    if (detectedRemoteClosure && !this.loading) void this.fetchOrdersAndLocalesFromDrive();
   }
 
   private ensurePendingItemsUseOpenRoll(): void {
@@ -789,6 +890,11 @@ export class PedidosPage implements OnInit {
     }
 
     pendingItems.forEach(item => {
+      const assignedRoll = String(item.roll || '').trim();
+      if (assignedRoll && Number(item.ctdEntr || 0) > 0) {
+        this.selectedRolls[item.rowIndex] = assignedRoll;
+        return;
+      }
       const selected = this.selectedRolls[item.rowIndex];
       if (!selected || this.isRollClosed(selected)) this.selectedRolls[item.rowIndex] = openRoll!;
     });
@@ -828,6 +934,18 @@ export class PedidosPage implements OnInit {
     if (items.length === 0) {
       this.utilsSvc.presentToast({ message: 'El roll todavía no contiene productos.', color: 'warning', duration: 2500, position: 'middle' });
       return;
+    }
+
+    if (!this.requiresRollUnitCorrection(rollName)) {
+      const partialItems = this.getItemsInRoll(rollName).filter(item => this.getPendingAmount(item) > 0);
+      if (partialItems.length > 0) {
+        const firstItem = partialItems[0];
+        this.utilsSvc.presentToast({
+          message: `No se puede cerrar ${rollName}: faltan ${this.getPendingAmount(firstItem)} ${firstItem.ump || 'UN'} de ${firstItem.textoBreve}${partialItems.length > 1 ? ` y hay ${partialItems.length - 1} SKU incompletos más` : ''}.`,
+          color: 'warning', duration: 5000, position: 'middle'
+        });
+        return;
+      }
     }
 
     let preview: PickingRollConversionPreview;
@@ -1001,8 +1119,14 @@ export class PedidosPage implements OnInit {
 
   // CONFIRMAR PICKING DE UN ITEM
   confirmPickItem(item: any): void {
-    const amountToPick = Number(this.pickedAmounts[item.rowIndex]);
-    const rollSelected = this.selectedRolls[item.rowIndex] || 'Roll 1';
+    const rowIndex = Number(item.rowIndex);
+    const amountToAdd = Number(this.pickedAmounts[item.rowIndex]);
+    const previousPickedAmount = Math.max(0, Number(item.ctdEntr) || 0);
+    const previousRoll = String(item.roll || '').trim();
+    const rollSelected = this.selectedRolls[item.rowIndex] || previousRoll || 'Roll 1';
+    const remainingAmount = this.getPendingAmount(item);
+
+    if (this.isPickItemUpdating(item)) return;
 
     if (this.loadingRollStatuses) {
       this.utilsSvc.presentToast({ message: 'Estamos verificando el estado de los rolls.', color: 'medium', duration: 1800, position: 'middle' });
@@ -1014,26 +1138,36 @@ export class PedidosPage implements OnInit {
       return;
     }
 
-    if (!amountToPick || amountToPick <= 0) {
-      this.utilsSvc.presentToast({ message: 'Ingresa una cantidad válida mayor a 0', color: 'warning', duration: 2500, position: 'middle' });
+    if (!Number.isInteger(amountToAdd) || amountToAdd <= 0) {
+      this.utilsSvc.presentToast({ message: 'Ingresa una cantidad entera mayor a 0', color: 'warning', duration: 2500, position: 'middle' });
       return;
     }
 
-    if (amountToPick > item.ctdReparto) {
-      this.utilsSvc.presentToast({ message: `No puedes ingresar más de las ${item.ctdReparto} unidades solicitadas`, color: 'danger', duration: 3000, position: 'middle' });
+    if (amountToAdd > remainingAmount) {
+      this.utilsSvc.presentToast({ message: `Solo quedan ${remainingAmount} ${item.ump || 'UN'} pendientes`, color: 'danger', duration: 3000, position: 'middle' });
       return;
     }
 
-    const previousRoll = item.roll;
-    const previousPickedAmount = item.ctdEntr;
+    if (previousPickedAmount > 0 && previousRoll && rollSelected !== previousRoll) {
+      this.selectedRolls[item.rowIndex] = previousRoll;
+      this.utilsSvc.presentToast({
+        message: `Este producto ya tiene ${previousPickedAmount} ${item.ump || 'UN'} en ${previousRoll}. Debes completar el remanente en el mismo roll.`,
+        color: 'warning', duration: 4000, position: 'middle'
+      });
+      return;
+    }
+
+    const cumulativePickedAmount = previousPickedAmount + amountToAdd;
 
     // Actualiza la vista en el mismo ciclo del clic; la red queda en segundo plano.
     item.roll = rollSelected;
-    item.ctdEntr = amountToPick;
+    item.ctdEntr = cumulativePickedAmount;
+    this.pickedAmounts[rowIndex] = this.getPendingAmount(item) || 1;
     this.ensureRollIsVisible(rollSelected);
+    this.updatingPickRows.add(rowIndex);
     this.beginPickSync();
 
-    void this.syncPickItem(item, amountToPick, rollSelected, previousRoll, previousPickedAmount, 'pick');
+    void this.syncPickItem(item, cumulativePickedAmount, rollSelected, previousRoll, previousPickedAmount, 'pick');
   }
 
   updatePickedItem(item: any): void {
@@ -1103,10 +1237,11 @@ export class PedidosPage implements OnInit {
 
     item.roll = rollName;
     item.ctdEntr = amountToPick;
+    this.pickedAmounts[rowIndex] = this.getPendingAmount(item) || 1;
     delete this.editedPickedAmounts[rowIndex];
 
     if (operation === 'unpick') {
-      this.pickedAmounts[rowIndex] = Number(previousPickedAmount || item.ctdReparto || 1);
+      this.pickedAmounts[rowIndex] = this.getPendingAmount(item) || 1;
       this.selectedRolls[rowIndex] = previousRoll;
     }
 
@@ -1151,15 +1286,13 @@ export class PedidosPage implements OnInit {
       }
       driveConfirmed = true;
 
+      const addedAmount = Math.max(0, amountToPick - Number(previousPickedAmount || 0));
+      const pendingAmount = this.getPendingAmount(item);
       const successMessage = operation === 'unpick'
         ? 'Producto devuelto a Pendientes. No se realizó ningún ajuste de inventario.'
         : operation === 'edit'
           ? `Cantidad actualizada a ${amountToPick} ${item.ump || 'UN'} en ${rollSelected}.`
-          : (item.inventory
-            ? `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. El stock se ajustará al cerrar el picking.`
-            : (item.inventoryLookupCompleted
-              ? `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. SKU sin registro ni ubicación: no descontará stock.`
-              : `¡Guardado! ${amountToPick} unds asignadas a ${rollSelected}. El inventario se verificará al cerrar.`));
+          : `¡Guardado! Se agregaron ${addedAmount} ${item.ump || 'UN'} a ${rollSelected}. Total pickeado: ${amountToPick}.${pendingAmount > 0 ? ` Quedan ${pendingAmount} pendientes.` : ' Línea completada.'}`;
 
       this.utilsSvc.presentToast({
         message: successMessage,
@@ -1171,6 +1304,7 @@ export class PedidosPage implements OnInit {
       if (!driveConfirmed) {
         item.roll = previousRoll;
         item.ctdEntr = previousPickedAmount;
+        this.pickedAmounts[Number(item.rowIndex)] = this.getPendingAmount(item) || 1;
         this.utilsSvc.presentToast({
           message: operation === 'unpick'
             ? 'No se pudo despickear en Google Sheets. El producto permanece en el roll.'

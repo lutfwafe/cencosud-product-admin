@@ -127,6 +127,11 @@ export interface PickingRollCloseResult extends PickingRollClosure {
   adjustedCount: number;
 }
 
+interface PickingRollClosureDocument {
+  closureId: string;
+  data: DocumentData;
+}
+
 const app = getApps().length === 0 ? initializeApp(environment.firebaseConfig) : getApp();
 
 let db: any;
@@ -196,14 +201,15 @@ export class FirebaseService {
     rollName: string,
     items: PickingRollCloseItem[]
   ): Promise<PickingRollClosure> {
-    const closureId = this.buildPickingRollClosureId(groupCode, rollName, items);
-    const closureSnapshot = await getDocFromServer(doc(db, `pickingRollClosures/${closureId}`));
+    const stableClosureId = this.buildPickingRollClosureId(groupCode, rollName, items);
+    const closureDocument = await this.findPickingRollClosure(groupCode, rollName, items);
 
-    if (!closureSnapshot.exists() || closureSnapshot.data()?.['status'] !== 'closed') {
+    if (!closureDocument) {
+      const closureId = stableClosureId;
       return { closureId, status: 'picking', sheetsSynced: false, sheetsSyncVersion: 0, movements: [], uncontrolledItems: [], requiresUnitConversion: false };
     }
 
-    const data = closureSnapshot.data();
+    const { closureId, data } = closureDocument;
     const requiresUnitConversion = Number(data?.['conversionVersion'] || 1) < 2 &&
       items.some(item => this.shouldControlPickingInventory(item) && this.isBoxUnit(item.unitOfMeasure));
     return {
@@ -215,6 +221,29 @@ export class FirebaseService {
       uncontrolledItems: Array.isArray(data?.['uncontrolledItems']) ? data['uncontrolledItems'] : [],
       requiresUnitConversion
     };
+  }
+
+  watchPickingRollClosures(
+    groupCode: string,
+    onChange: () => void,
+    onError?: (error: unknown) => void
+  ): () => void {
+    const normalizedGroupCode = String(groupCode || '').trim().toUpperCase();
+    if (!normalizedGroupCode) return () => undefined;
+
+    const closuresQuery = query(
+      collection(db, 'pickingRollClosures'),
+      where('groupCode', '==', normalizedGroupCode)
+    );
+
+    return onSnapshot(
+      closuresQuery,
+      () => onChange(),
+      error => {
+        console.warn(`No se pudo escuchar el estado de los rolls de ${normalizedGroupCode}.`, error);
+        onError?.(error);
+      }
+    );
   }
 
   async getPickingRollConversionPreview(items: PickingRollCloseItem[]): Promise<PickingRollConversionPreview> {
@@ -263,7 +292,8 @@ export class FirebaseService {
       throw new Error('El roll supera el máximo de 240 SKU. Divide el contenido antes de cerrarlo.');
     }
 
-    const closureId = this.buildPickingRollClosureId(params.groupCode, params.rollName, validItems);
+    const existingClosure = await this.findPickingRollClosure(params.groupCode, params.rollName, validItems);
+    const closureId = existingClosure?.closureId || this.buildPickingRollClosureId(params.groupCode, params.rollName, validItems);
     const closureRef = doc(db, `pickingRollClosures/${closureId}`);
     const closedAt = Date.now();
     const userName = params.user?.name || params.user?.email || 'Operario';
@@ -349,7 +379,7 @@ export class FirebaseService {
 
       transaction.set(closureRef, {
         status: 'closed',
-        groupCode: params.groupCode,
+        groupCode: String(params.groupCode || '').trim().toUpperCase(),
         groupName: params.groupName || '',
         rollName: params.rollName,
         closedAt,
@@ -361,7 +391,11 @@ export class FirebaseService {
         uncontrolledItems,
         conversionVersion: 2,
         correctedAt: alreadyClosed ? closedAt : null,
-        previousMovements: alreadyClosed ? previousMovements : []
+        previousMovements: alreadyClosed ? previousMovements : [],
+        rollIdentityVersion: 2,
+        orderDocuments: this.getPickingOrderDocuments(validItems),
+        itemCount: validItems.length,
+        itemSaps: Array.from(new Set(validItems.map(item => this.normalizeSap(item.sap)).filter(Boolean)))
       });
 
       return {
@@ -490,6 +524,23 @@ export class FirebaseService {
     rollName: string,
     items: PickingRollCloseItem[]
   ): string {
+    const orderDocuments = this.getPickingOrderDocuments(items);
+    const fallbackRows = (items || [])
+      .map(item => String(item.rowIndex ?? '').trim())
+      .filter(Boolean)
+      .sort();
+    const orderIdentity = orderDocuments.length > 0
+      ? `DOCS:${orderDocuments.join('|')}`
+      : `ROWS:${fallbackRows.join('|')}`;
+    const source = `V2|${String(groupCode || '').trim().toUpperCase()}|${String(rollName || '').trim().toUpperCase()}|${orderIdentity}`;
+    return this.hashPickingRollIdentity(source);
+  }
+
+  private buildLegacyPickingRollClosureId(
+    groupCode: string,
+    rollName: string,
+    items: PickingRollCloseItem[]
+  ): string {
     const itemFingerprint = (items || [])
       .map(item => [
         String(item.rowIndex ?? '').trim(),
@@ -500,6 +551,10 @@ export class FirebaseService {
       .sort()
       .join('|');
     const source = `${String(groupCode || '').trim().toUpperCase()}|${String(rollName || '').trim().toUpperCase()}|${itemFingerprint}`;
+    return this.hashPickingRollIdentity(source);
+  }
+
+  private hashPickingRollIdentity(source: string): string {
     let hash = 2166136261;
     let secondaryHash = 5381;
     for (let index = 0; index < source.length; index += 1) {
@@ -508,6 +563,102 @@ export class FirebaseService {
       secondaryHash = Math.imul(secondaryHash, 33) ^ source.charCodeAt(index);
     }
     return `roll_${(hash >>> 0).toString(36)}_${(secondaryHash >>> 0).toString(36)}`;
+  }
+
+  private getPickingOrderDocuments(items: PickingRollCloseItem[]): string[] {
+    return Array.from(new Set(
+      (items || [])
+        .map(item => String(item.documentNumber || '').trim().toUpperCase())
+        .filter(Boolean)
+    )).sort();
+  }
+
+  private async findPickingRollClosure(
+    groupCode: string,
+    rollName: string,
+    items: PickingRollCloseItem[]
+  ): Promise<PickingRollClosureDocument | null> {
+    const stableClosureId = this.buildPickingRollClosureId(groupCode, rollName, items);
+    const legacyClosureId = this.buildLegacyPickingRollClosureId(groupCode, rollName, items);
+    const exactIds = Array.from(new Set([stableClosureId, legacyClosureId]));
+    const exactSnapshots = await Promise.all(
+      exactIds.map(closureId => getDocFromServer(doc(db, `pickingRollClosures/${closureId}`)))
+    );
+
+    const exactMatch = exactSnapshots.find(snapshot => snapshot.exists() && snapshot.data()?.['status'] === 'closed');
+    if (exactMatch) {
+      const result = { closureId: exactMatch.id, data: exactMatch.data() };
+      this.enrichPickingRollClosureIdentity(result, items);
+      return result;
+    }
+
+    const normalizedGroupCode = String(groupCode || '').trim().toUpperCase();
+    const normalizedRollName = String(rollName || '').trim().toUpperCase();
+    if (!normalizedGroupCode || !normalizedRollName || items.length === 0) return null;
+
+    const groupClosures = await getDocsFromServer(query(
+      collection(db, 'pickingRollClosures'),
+      where('groupCode', '==', normalizedGroupCode)
+    ));
+    const compatibleClosures = groupClosures.docs
+      .filter(snapshot => snapshot.data()?.['status'] === 'closed')
+      .filter(snapshot => String(snapshot.data()?.['rollName'] || '').trim().toUpperCase() === normalizedRollName)
+      .filter(snapshot => this.isCompatiblePickingRollClosure(snapshot.data(), items))
+      .sort((a, b) => Number(b.data()?.['closedAt'] || 0) - Number(a.data()?.['closedAt'] || 0));
+
+    const compatibleMatch = compatibleClosures[0];
+    if (!compatibleMatch) return null;
+
+    const result = { closureId: compatibleMatch.id, data: compatibleMatch.data() };
+    this.enrichPickingRollClosureIdentity(result, items);
+    return result;
+  }
+
+  private isCompatiblePickingRollClosure(data: DocumentData, items: PickingRollCloseItem[]): boolean {
+    const currentDocuments = this.getPickingOrderDocuments(items);
+    const storedDocuments = Array.isArray(data?.['orderDocuments'])
+      ? data['orderDocuments'].map((value: unknown) => String(value || '').trim().toUpperCase()).filter(Boolean).sort()
+      : [];
+
+    if (currentDocuments.length > 0 && storedDocuments.length > 0) {
+      return currentDocuments.length === storedDocuments.length &&
+        currentDocuments.every((documentNumber, index) => documentNumber === storedDocuments[index]);
+    }
+
+    const currentSaps = new Set((items || []).map(item => this.normalizeSap(item.sap)).filter(Boolean));
+    const storedSaps = new Set<string>();
+    const storedMovements = Array.isArray(data?.['movements']) ? data['movements'] : [];
+    const uncontrolledItems = Array.isArray(data?.['uncontrolledItems']) ? data['uncontrolledItems'] : [];
+    [...storedMovements, ...uncontrolledItems].forEach(item => {
+      const sap = this.normalizeSap(item?.sap);
+      if (sap) storedSaps.add(sap);
+    });
+    if (currentSaps.size === 0 || storedSaps.size === 0) return false;
+
+    let matchingSaps = 0;
+    currentSaps.forEach(sap => {
+      if (storedSaps.has(sap)) matchingSaps += 1;
+    });
+    const currentCoverage = matchingSaps / currentSaps.size;
+    const storedCoverage = matchingSaps / storedSaps.size;
+    const sizeDifference = Math.abs(currentSaps.size - storedSaps.size);
+    return currentCoverage >= 0.9 && storedCoverage >= 0.9 && sizeDifference <= 2;
+  }
+
+  private enrichPickingRollClosureIdentity(
+    closure: PickingRollClosureDocument,
+    items: PickingRollCloseItem[]
+  ): void {
+    const orderDocuments = this.getPickingOrderDocuments(items);
+    if (orderDocuments.length === 0 || Array.isArray(closure.data?.['orderDocuments'])) return;
+
+    void updateDoc(doc(db, `pickingRollClosures/${closure.closureId}`), {
+      orderDocuments,
+      itemCount: Number(closure.data?.['itemCount'] || items.length),
+      itemSaps: Array.from(new Set(items.map(item => this.normalizeSap(item.sap)).filter(Boolean)))
+    }).catch(error => {
+      console.warn(`No se pudo completar la identidad del cierre ${closure.closureId}.`, error);
+    });
   }
 
   private toSafeDocumentSegment(value: unknown): string {

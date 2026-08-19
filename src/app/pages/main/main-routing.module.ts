@@ -28,6 +28,10 @@ const routes: Routes = [
         path: 'history',
         loadChildren: () => import('./history/history.module').then(m => m.HistoryPageModule)
       },
+      {
+        path: 'replenishment',
+        loadChildren: () => import('./replenishment/replenishment.module').then(m => m.ReplenishmentPageModule)
+      },
       // 👇 MOVIDA AQUÍ: Ahora la Auditoría mantendrá el menú lateral del Darkstore
       {
         path: 'audit',

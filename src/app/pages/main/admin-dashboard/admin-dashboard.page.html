@@ -28,6 +28,16 @@
           <ion-icon name="layers-outline"></ion-icon><span>Inventario</span>
           <b *ngIf="lowStockItems > 0" class="alert-count">{{ lowStockItems }}</b>
         </button>
+        <button type="button" [class.active]="activeSection === 'replenishment'"
+          (click)="switchSection('replenishment')">
+          <ion-icon name="warning"></ion-icon><span>Quiebres</span>
+          <b *ngIf="stockAlerts.length > 0" class="alert-count">{{ stockAlerts.length }}</b>
+        </button>
+        <button type="button" [class.active]="activeSection === 'darkstoreStock'"
+          (click)="switchSection('darkstoreStock')">
+          <ion-icon name="storefront-outline"></ion-icon><span>Stock DarkStore</span>
+          <b *ngIf="darkStoreBatch">{{ darkStoreBatch.items.length }}</b>
+        </button>
         <button *ngIf="isAdmin" type="button" [class.active]="activeSection === 'users'"
           (click)="switchSection('users')">
           <ion-icon name="people-outline"></ion-icon><span>Usuarios</span>
@@ -45,7 +55,7 @@
       <div class="metrics-grid">
         <article class="metric-card metric-primary">
           <div class="metric-icon"><ion-icon name="layers-outline"></ion-icon></div>
-          <div><span>Unidades disponibles</span><strong>{{ totalStock | number }}</strong><small>stock total en racks</small></div>
+          <div><span>Stock pasillo de acopio</span><strong>{{ totalStock | number }}</strong><small>unidades guardadas por el equipo</small></div>
         </article>
         <article class="metric-card metric-info">
           <div class="metric-icon"><ion-icon name="cube"></ion-icon></div>
@@ -53,7 +63,7 @@
         </article>
         <article class="metric-card" [class.metric-danger]="lowStockItems > 0" [class.metric-success]="lowStockItems === 0">
           <div class="metric-icon"><ion-icon [name]="lowStockItems > 0 ? 'warning' : 'checkmark-circle-outline'"></ion-icon></div>
-          <div><span>Riesgo de quiebre</span><strong>{{ lowStockItems }}</strong><small>SKU con 10 unidades o menos</small></div>
+          <div><span>Riesgo de quiebre</span><strong>{{ lowStockItems }}</strong><small>SKU ubicados con 8 cajas o menos</small></div>
         </article>
         <article class="metric-card metric-orders">
           <div class="metric-icon"><ion-icon name="file-tray-full-outline"></ion-icon></div>
@@ -92,7 +102,7 @@
           <a routerLink="/main/history">Ver historial completo <ion-icon name="arrow-forward-outline"></ion-icon></a>
         </div>
         <div class="activity-grid" *ngIf="recentMovements.length > 0">
-          <div class="activity-item" *ngFor="let m of recentMovements" [class.activity-out]="!isPositiveMovement(m)">
+          <div class="activity-item" *ngFor="let m of recentMovements; trackBy: trackByMovement" [class.activity-out]="!isPositiveMovement(m)">
             <div class="activity-icon"><ion-icon [name]="isPositiveMovement(m) ? 'arrow-down' : 'arrow-up'"></ion-icon></div>
             <div class="activity-data">
               <strong>{{ isPositiveMovement(m) ? '+' : '-' }}{{ m.amount | number }} {{ m.operatorMode === 'boxes' ? 'cajas' : 'unidades' }}</strong>
@@ -140,7 +150,7 @@
         <ng-container *ngIf="!loadingOrders && !selectedLocalGroup">
           <div class="empty-panel" *ngIf="localesGroup.length === 0"><ion-icon name="checkmark-circle-outline"></ion-icon><h3>Todo al día</h3><p>No hay pedidos pendientes cargados en Drive.</p></div>
           <div class="local-grid" *ngIf="localesGroup.length > 0">
-            <button type="button" class="local-card" *ngFor="let local of localesGroup" (click)="selectLocal(local)">
+            <button type="button" class="local-card" *ngFor="let local of localesGroup; trackBy: trackByLocal" (click)="selectLocal(local)">
               <div class="local-card-top"><div class="local-icon"><ion-icon name="storefront-outline"></ion-icon></div><span>{{ getPendingItemsCount(local.items) }} pendientes</span></div>
               <h4>{{ local.nombreProveedor }}</h4><p>Código proveedor {{ local.proveedor }}</p>
               <div class="destination"><span>Destino</span><strong>{{ local.nombreCe }}</strong><small>{{ local.ce }}</small></div>
@@ -161,14 +171,14 @@
           </div>
 
           <div *ngIf="activeTabOrders === 'pendientes'" class="tab-panel panel-enter">
-            <div class="empty-panel compact" *ngIf="getPendingItemsCount(selectedLocalGroup.items) === 0"><ion-icon name="checkmark-circle-outline"></ion-icon><h3>Pedido completado</h3><p>Todos los productos fueron asignados a sus rolls.</p></div>
-            <article class="pick-item" *ngFor="let item of getPendingItems(selectedLocalGroup.items)">
+            <div class="empty-panel compact" *ngIf="getPendingItemsCount(selectedLocalGroup.items) === 0"><ion-icon name="checkmark-circle-outline"></ion-icon><h3>Pedido completado</h3><p>Toda la cantidad solicitada fue pickeada completamente.</p></div>
+            <article class="pick-item" *ngFor="let item of getPendingItems(selectedLocalGroup.items); trackBy: trackByOrder">
               <div class="pick-product"><span>ARTÍCULO SAP {{ item.articulo }}</span><h4>{{ item.textoBreve }}</h4><p>OC/Documento {{ item.docCompra }}</p></div>
-              <div class="requested"><span>Solicitado</span><strong>{{ item.ctdReparto }} {{ item.ump }}</strong></div>
+              <div class="requested"><span>Pendiente</span><strong>{{ getPendingAmount(item) }} {{ item.ump }}</strong><small *ngIf="hasPartialPicking(item)">{{ item.ctdEntr }} de {{ item.ctdReparto }} pickeadas</small></div>
               <div class="pick-controls">
-                <label><span>Roll destino</span><select [(ngModel)]="selectedRolls[item.rowIndex]" (change)="onRollSelectChange(item.rowIndex, $event)"><option *ngFor="let rName of activeRollsList" [value]="rName" [disabled]="isRollClosed(rName) || isRollClosing(rName)">{{ rName }} · {{ getRollStatusLabel(rName) }}</option><option value="NEW_ROLL">+ Crear nuevo roll</option></select></label>
-                <label><span>Cantidad enviada</span><input type="number" [(ngModel)]="pickedAmounts[item.rowIndex]" [max]="item.ctdReparto" min="1"></label>
-                <button type="button" class="confirm-action" [disabled]="loadingRollStatuses || isRollClosed(selectedRolls[item.rowIndex] || 'Roll 1') || isRollClosing(selectedRolls[item.rowIndex] || 'Roll 1')" (click)="confirmPickItem(item)"><ion-icon name="checkmark-circle-outline"></ion-icon>Confirmar pickeo</button>
+                <label><span>Roll destino</span><select [(ngModel)]="selectedRolls[item.rowIndex]" (change)="onRollSelectChange(item.rowIndex, $event)" [disabled]="hasPartialPicking(item) || isPickItemUpdating(item)"><option *ngFor="let rName of activeRollsList; trackBy: trackByRoll" [value]="rName" [disabled]="isRollClosed(rName) || isRollClosing(rName)">{{ rName }} · {{ getRollStatusLabel(rName) }}</option><option value="NEW_ROLL">+ Crear nuevo roll</option></select></label>
+                <label><span>Cantidad a agregar</span><input type="number" [(ngModel)]="pickedAmounts[item.rowIndex]" [max]="getPendingAmount(item)" min="1" [disabled]="isPickItemUpdating(item)"></label>
+                <button type="button" class="confirm-action" [disabled]="loadingRollStatuses || isPickItemUpdating(item) || isRollClosed(selectedRolls[item.rowIndex] || 'Roll 1') || isRollClosing(selectedRolls[item.rowIndex] || 'Roll 1')" (click)="confirmPickItem(item)"><ion-icon name="checkmark-circle-outline"></ion-icon>{{ isPickItemUpdating(item) ? 'Guardando…' : 'Confirmar pickeo' }}</button>
               </div>
             </article>
           </div>
@@ -176,12 +186,12 @@
           <div *ngIf="activeTabOrders === 'rolls'" class="tab-panel panel-enter">
             <div class="empty-panel compact" *ngIf="activeRollsList.length === 0"><ion-icon name="cube"></ion-icon><p>Aún no existe mercadería asignada a rolls.</p></div>
             <ng-container *ngIf="activeRollsList.length > 0">
-              <div class="roll-selector"><span>Seleccionar roll</span><button type="button" *ngFor="let rName of activeRollsList" [class.active]="selectedRollToInspect === rName" [class.closed]="isRollClosed(rName)" (click)="selectedRollToInspect = rName">{{ rName }} <b>{{ getRollItemsCount(rName) }}</b><small>{{ getRollStatusLabel(rName) }}</small></button></div>
+              <div class="roll-selector"><span>Seleccionar roll</span><button type="button" *ngFor="let rName of activeRollsList; trackBy: trackByRoll" [class.active]="selectedRollToInspect === rName" [class.closed]="isRollClosed(rName)" (click)="selectedRollToInspect = rName">{{ rName }} <b>{{ getRollItemsCount(rName) }}</b><small>{{ getRollStatusLabel(rName) }}</small></button></div>
               <div class="roll-detail" *ngIf="selectedRollToInspect">
                 <div class="roll-detail-head"><div><span>ROLL SELECCIONADO</span><h4>{{ selectedRollToInspect }} <small class="roll-status" [class.closed]="isRollClosed(selectedRollToInspect)" [class.closing]="isRollClosing(selectedRollToInspect)" [class.correction]="requiresRollUnitCorrection(selectedRollToInspect)">{{ getRollStatusLabel(selectedRollToInspect) }}</small></h4><p>{{ getRollItemsCount(selectedRollToInspect) }} SKU · Picking: {{ getRollPickedSummary(selectedRollToInspect) }}</p></div><div><button type="button" (click)="copyRollSaps()"><ion-icon name="copy-outline"></ion-icon>Copiar SAP</button><button type="button" (click)="copyRollDocs()"><ion-icon name="document-text-outline"></ion-icon>Copiar OC</button></div></div>
                 <button type="button" class="close-roll-action" [disabled]="loadingRollStatuses || isSyncing || (isRollClosed(selectedRollToInspect) && !requiresRollUnitCorrection(selectedRollToInspect)) || isRollClosing(selectedRollToInspect) || getRollItemsCount(selectedRollToInspect) === 0" (click)="confirmCloseRoll(selectedRollToInspect)"><ion-icon name="checkmark-circle-outline"></ion-icon>{{ requiresRollUnitCorrection(selectedRollToInspect) ? 'Corregir descuento según unidad de medida' : (isRollClosed(selectedRollToInspect) ? 'Picking cerrado' : (isRollClosing(selectedRollToInspect) ? 'Cerrando picking…' : 'Cerrar picking y ajustar inventario')) }}</button>
                 <div class="roll-items">
-                  <article *ngFor="let item of getItemsInRoll(selectedRollToInspect)">
+                  <article *ngFor="let item of getItemsInRoll(selectedRollToInspect); trackBy: trackByOrder">
                     <div class="roll-item-copy">
                       <strong>{{ item.textoBreve }}</strong>
                       <span>SAP {{ item.articulo }} · OC {{ item.docCompra }}</span>
@@ -225,7 +235,7 @@
 
     <section *ngIf="activeSection === 'inventory'" class="dashboard-section panel-enter">
       <div class="section-heading section-heading-actions">
-        <div><span>CONTROL DE EXISTENCIAS</span><h2>Inventario disponible</h2></div>
+        <div><span>CONTROL DE EXISTENCIAS</span><h2>Stock pasillo de acopio</h2></div>
         <button type="button" class="export-action" (click)="exportCSV()" [disabled]="products.length === 0"><ion-icon name="download-outline"></ion-icon>Exportar CSV</button>
       </div>
       <div class="inventory-toolbar">
@@ -236,20 +246,280 @@
       <article class="panel-card inventory-panel">
         <div class="table-responsive">
           <table class="inventory-table">
-            <thead><tr><th>Artículo SAP</th><th>Producto</th><th>Ubicación</th><th>Stock</th><th>Empaque</th><th>Equiv. cajas</th></tr></thead>
+            <thead><tr><th>Artículo SAP</th><th>Producto</th><th>Ubicación acopio</th><th>Stock acopio</th><th>Empaque</th><th>Equiv. cajas</th><th>Stock DarkStore</th><th>Fecha DarkStore</th></tr></thead>
             <tbody>
-              <tr *ngFor="let p of filteredProducts">
+              <tr *ngFor="let p of filteredProducts; trackBy: trackByProduct">
                 <td><strong>{{ p.sap }}</strong></td>
                 <td><div class="prod-name">{{ p.name }}</div><div class="prod-ean">EAN {{ p.ean }} <span *ngIf="p.dun14">· DUN14 {{ p.dun14 }}</span></div></td>
                 <td><span class="badge-loc">{{ p.location || 'Sin ubicación' }}</span></td>
                 <td><span class="stock-badge" [class.low]="p.stock <= 10">{{ p.stock | number }} unds</span></td>
                 <td>{{ p.unitsPerBox || 1 }} U/Caja</td>
                 <td><strong>{{ (p.stock / (p.unitsPerBox || 1)) | number:'1.0-1' }} cjs</strong></td>
+                <ng-container *ngIf="getDarkStoreStockForProduct(p) as darkStoreItem; else noDarkStoreInventoryItem">
+                  <td><span class="stock-badge darkstore-stock-badge">{{ darkStoreItem.stockFreeUse | number:'1.0-0' }} unds</span></td>
+                  <td>{{ formatDarkStoreDate(darkStoreItem.snapshotDate) }}</td>
+                </ng-container>
+                <ng-template #noDarkStoreInventoryItem><td><span class="stock-badge no-stock-data">Sin dato</span></td><td>—</td></ng-template>
               </tr>
-              <tr *ngIf="filteredProducts.length === 0"><td colspan="6"><div class="table-empty"><ion-icon name="search-outline"></ion-icon><strong>Sin resultados</strong><span>Prueba con otro término de búsqueda.</span></div></td></tr>
+              <tr *ngIf="filteredProducts.length === 0"><td colspan="8"><div class="table-empty"><ion-icon name="search-outline"></ion-icon><strong>Sin resultados</strong><span>Prueba con otro término de búsqueda.</span></div></td></tr>
             </tbody>
           </table>
         </div>
+      </article>
+    </section>
+
+    <section *ngIf="activeSection === 'replenishment'" class="dashboard-section panel-enter replenishment-section">
+      <div class="section-heading section-heading-actions">
+        <div><span>ALERTAS DE QUIEBRE · PASILLO DE ACOPIO</span><h2>Análisis de reposición</h2></div>
+        <button type="button" class="secondary-action" (click)="loadReplenishmentAnalysis(true)"
+          [disabled]="loadingReplenishment">
+          <ion-icon name="sync-outline" [class.spinning]="loadingReplenishment"></ion-icon>Actualizar datos
+        </button>
+      </div>
+
+      <div class="replenishment-rule-note">
+        <ion-icon name="warning"></ion-icon>
+        <div>
+          <strong>Criterio calculado en cajas</strong>
+          <span>Acopio: crítico hasta 3 cajas y reposición entre 4 y 8 cajas completas. DarkStore: quiebre con 50 unidades o menos. Solo considera productos con ubicación asignada.</span>
+        </div>
+      </div>
+
+      <div class="metrics-grid replenishment-metrics">
+        <article class="metric-card metric-danger">
+          <div class="metric-icon"><ion-icon name="warning"></ion-icon></div>
+          <div><span>Críticos</span><strong>{{ criticalStockAlertsCount }}</strong><small>hasta 3 cajas completas</small></div>
+        </article>
+        <article class="metric-card metric-orders">
+          <div class="metric-icon"><ion-icon name="cube"></ion-icon></div>
+          <div><span>Buscar reposición</span><strong>{{ replenishmentStockAlertsCount }}</strong><small>4 a 8 cajas completas</small></div>
+        </article>
+        <article class="metric-card metric-success">
+          <div class="metric-icon"><ion-icon name="storefront-outline"></ion-icon></div>
+          <div><span>Con stock DarkStore</span><strong>{{ availableForReplenishmentCount }}</strong><small>candidatos para buscar ahora</small></div>
+        </article>
+        <article class="metric-card metric-info">
+          <div class="metric-icon"><ion-icon name="arrow-forward-outline"></ion-icon></div>
+          <div><span>Con tránsito</span><strong>{{ alertsWithTransitCount }}</strong><small>mercadería hacia el local</small></div>
+        </article>
+        <article class="metric-card metric-danger darkstore-break-metric">
+          <div class="metric-icon"><ion-icon name="warning"></ion-icon></div>
+          <div><span>Quiebre de stock</span><strong>{{ darkStoreBreakAlertsCount }}</strong><small>DarkStore con 50 unds o menos</small></div>
+        </article>
+      </div>
+
+      <div class="replenishment-load-warning" *ngIf="replenishmentLoadError">
+        <ion-icon name="warning"></ion-icon><span>{{ replenishmentLoadError }}</span>
+      </div>
+
+      <div class="replenishment-analysis-grid">
+        <article class="panel-card coverage-card">
+          <div class="card-heading"><div><span class="card-kicker">CAPACIDAD DE RESPUESTA</span><h3>Cobertura para reponer</h3></div></div>
+          <div class="coverage-score"><strong>{{ replenishmentCoveragePercent }}%</strong><span>{{ coveredStockAlertsCount }} de {{ stockAlerts.length }} alertas tienen stock DarkStore o tránsito informado</span></div>
+          <div class="coverage-track"><i [style.width.%]="replenishmentCoveragePercent"></i></div>
+          <div class="coverage-legend">
+            <span><i class="available-dot"></i>Stock DarkStore: {{ availableForReplenishmentCount }}</span>
+            <span><i class="transit-dot"></i>Con tránsito: {{ alertsWithTransitCount }}</span>
+          </div>
+          <small class="coverage-disclaimer">Stock DarkStore y tránsito se interpretan como unidades. El stock del pasillo se mantiene separado y su criticidad se calcula en cajas completas.</small>
+        </article>
+
+        <article class="panel-card location-risk-card">
+          <div class="card-heading"><div><span class="card-kicker">CONCENTRACIÓN DE RIESGO</span><h3>Ubicaciones prioritarias</h3></div></div>
+          <div class="location-risk-list" *ngIf="topAlertLocations.length > 0">
+            <div *ngFor="let location of topAlertLocations; trackBy: trackByAlertLocation">
+              <span class="risk-location">{{ location.location }}</span>
+              <div class="risk-bar"><i [style.width.%]="stockAlerts.length ? (location.total / stockAlerts.length) * 100 : 0"></i></div>
+              <strong>{{ location.total }} SKU</strong>
+              <small>{{ location.critical }} críticos</small>
+              <small *ngIf="location.darkStoreBreak">{{ location.darkStoreBreak }} quiebres DarkStore</small>
+            </div>
+          </div>
+          <div class="empty-compact" *ngIf="topAlertLocations.length === 0">No hay ubicaciones con riesgo de quiebre.</div>
+        </article>
+      </div>
+
+      <article class="panel-card replenishment-table-card">
+        <div class="card-heading replenishment-table-heading">
+          <div><span class="card-kicker">COLA OPERATIVA</span><h3>Productos que requieren atención</h3><small>Ordenados por criticidad y cajas disponibles en el pasillo</small></div>
+          <div class="inventory-search"><ion-icon name="search-outline"></ion-icon><input [(ngModel)]="replenishmentSearch" placeholder="Buscar SAP, producto o ubicación"><button *ngIf="replenishmentSearch" type="button" (click)="replenishmentSearch = ''">×</button></div>
+        </div>
+
+        <div class="replenishment-filters">
+          <button type="button" [class.active]="replenishmentFilter === 'all'" (click)="setReplenishmentFilter('all')">Todos <b>{{ stockAlerts.length }}</b></button>
+          <button type="button" [class.active]="replenishmentFilter === 'critical'" (click)="setReplenishmentFilter('critical')">Críticos <b>{{ criticalStockAlertsCount }}</b></button>
+          <button type="button" [class.active]="replenishmentFilter === 'replenishment'" (click)="setReplenishmentFilter('replenishment')">Reposición <b>{{ replenishmentStockAlertsCount }}</b></button>
+          <button type="button" [class.active]="replenishmentFilter === 'darkstore-break'" (click)="setReplenishmentFilter('darkstore-break')">Quiebre DarkStore <b>{{ darkStoreBreakAlertsCount }}</b></button>
+          <label><span>Disponibilidad</span><select [(ngModel)]="replenishmentSourceFilter"><option value="all">Todas</option><option value="available">Con stock DarkStore</option><option value="transit">Solo tránsito</option><option value="unavailable">Sin disponibilidad</option><option value="no-data">Sin dato DarkStore</option></select></label>
+        </div>
+
+        <div class="loading-panel" *ngIf="loadingReplenishment"><ion-spinner name="crescent"></ion-spinner><strong>Cruzando inventarios</strong></div>
+        <div class="table-responsive" *ngIf="!loadingReplenishment">
+          <table class="inventory-table replenishment-table">
+            <thead><tr><th>Prioridad</th><th>SAP / Producto</th><th>Ubicación</th><th>Acopio en cajas</th><th>Stock DarkStore</th><th>Tránsito</th><th>Acción sugerida</th></tr></thead>
+            <tbody>
+              <tr *ngFor="let alert of filteredStockAlerts; trackBy: trackByStockAlert" [class.critical-row]="alert.acopioSeverity === 'critical'">
+                <td><span class="replenishment-severity" [attr.data-severity]="alert.severity">{{ alert.severity === 'critical' ? 'Crítico acopio' : alert.severity === 'replenishment' ? 'Reposición' : 'Quiebre DarkStore' }}</span><small *ngIf="alert.darkStoreBreak && alert.severity !== 'darkstore-break'" class="darkstore-break-badge">Quiebre DarkStore</small></td>
+                <td><strong>{{ alert.sap }}</strong><div class="prod-name">{{ alert.name }}</div></td>
+                <td><span class="badge-loc">{{ alert.location }}</span></td>
+                <td><strong class="box-stock">{{ alert.acopioWholeBoxes | number:'1.0-0' }} CS completas</strong><small class="table-subvalue">{{ alert.acopioStock | number:'1.0-0' }} unds = {{ alert.acopioBoxes | number:'1.0-2' }} CS eq. · {{ alert.unitsPerBox | number:'1.0-0' }} unds/caja</small></td>
+                <td><strong *ngIf="alert.darkStoreStock !== null; else noAlertDarkStore" [class.low-darkstore-stock]="alert.darkStoreBreak">{{ alert.darkStoreStock | number:'1.0-0' }} unds</strong><ng-template #noAlertDarkStore><span class="no-stock-data">Sin dato</span></ng-template></td>
+                <td><strong *ngIf="alert.darkStoreTransit !== null; else noAlertTransit">{{ alert.darkStoreTransit | number:'1.0-0' }} unds</strong><ng-template #noAlertTransit><span class="no-stock-data">Sin dato</span></ng-template></td>
+                <td><span class="replenishment-action" [attr.data-source]="alert.sourceStatus">{{ alert.actionLabel }}</span></td>
+              </tr>
+              <tr *ngIf="filteredStockAlerts.length === 0"><td colspan="7"><div class="table-empty"><ion-icon name="checkmark-circle-outline"></ion-icon><strong>Sin alertas para estos filtros</strong><span>Los productos sin ubicación no forman parte de este análisis.</span></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section *ngIf="activeSection === 'darkstoreStock'" class="dashboard-section panel-enter darkstore-stock-section">
+      <div class="section-heading section-heading-actions">
+        <div><span>CARGA DIARIA · GOOGLE SHEETS</span><h2>Stock general DarkStore</h2></div>
+        <button type="button" class="secondary-action" (click)="loadDarkStoreStock(true)"
+          [disabled]="loadingDarkStoreStock">
+          <ion-icon name="sync-outline" [class.spinning]="loadingDarkStoreStock"></ion-icon>Actualizar hoja
+        </button>
+      </div>
+
+      <div class="darkstore-source-note">
+        <ion-icon name="storefront-outline"></ion-icon>
+        <div><strong>Inventarios independientes</strong><span>Esta carga se guarda en la hoja “Stock DarkStore”. No modifica ni descuenta el stock del pasillo de acopio.</span></div>
+      </div>
+
+      <div class="metrics-grid darkstore-metrics">
+        <article class="metric-card metric-primary">
+          <div class="metric-icon"><ion-icon name="storefront-outline"></ion-icon></div>
+          <div><span>Último corte</span><strong>{{ formatDarkStoreDate(darkStoreBatch?.snapshotDate) }}</strong><small>{{ darkStoreBatch?.localCode || 'Sin local cargado' }}</small></div>
+        </article>
+        <article class="metric-card metric-info">
+          <div class="metric-icon"><ion-icon name="cube"></ion-icon></div>
+          <div><span>SKU en última carga</span><strong>{{ darkStoreBatch?.items?.length || 0 }}</strong><small>filas del último corte</small></div>
+        </article>
+        <article class="metric-card metric-success">
+          <div class="metric-icon"><ion-icon name="checkmark-circle-outline"></ion-icon></div>
+          <div><span>Coinciden con acopio</span><strong>{{ matchedDarkStoreItemsCount }}</strong><small>cruzados mediante SAP</small></div>
+        </article>
+        <article class="metric-card" [class.metric-danger]="unmatchedDarkStoreItemsCount > 0"
+          [class.metric-success]="unmatchedDarkStoreItemsCount === 0">
+          <div class="metric-icon"><ion-icon [name]="unmatchedDarkStoreItemsCount > 0 ? 'warning' : 'checkmark-circle-outline'"></ion-icon></div>
+          <div><span>Solo en DarkStore</span><strong>{{ unmatchedDarkStoreItemsCount }}</strong><small>sin ficha en el pasillo</small></div>
+        </article>
+      </div>
+
+      <article class="panel-card darkstore-upload-card">
+        <div class="card-heading">
+          <div><span class="card-kicker">CARGA MANUAL</span><h3>Cargar reporte diario</h3></div>
+          <span class="drive-chip"><i></i>Hoja Stock DarkStore</span>
+        </div>
+        <p class="darkstore-help">Selecciona un TXT, CSV o TSV exportado desde SAP/Excel, o pega el reporte completo. La cabecera se detecta automáticamente.</p>
+
+        <div class="darkstore-import-grid">
+          <div class="darkstore-file-zone">
+            <input #darkStoreFileInput type="file" accept=".txt,.csv,.tsv,text/plain,text/csv"
+              (change)="onDarkStoreFileSelected($event)" hidden>
+            <ion-icon name="cloud-upload-outline"></ion-icon>
+            <strong>{{ darkStoreFileName || 'Seleccionar reporte de stock' }}</strong>
+            <span>Formatos admitidos: TXT, CSV y TSV · Máximo 10 MB</span>
+            <button type="button" class="secondary-action" (click)="darkStoreFileInput.click()">Elegir archivo</button>
+          </div>
+
+          <div class="darkstore-paste-zone">
+            <label for="darkStoreStockText">O pega aquí el reporte</label>
+            <textarea id="darkStoreStockText" [(ngModel)]="rawDarkStoreText" rows="7"
+              (ngModelChange)="onDarkStoreTextChanged()"
+              placeholder="|Fecha|Cód. Loc.|Cód. SKU|...|Stock L.U.|..."></textarea>
+            <div>
+              <button *ngIf="rawDarkStoreText" type="button" class="back-action" (click)="clearDarkStoreImport()">Limpiar</button>
+              <button type="button" class="primary-action" (click)="previewDarkStoreReport()"
+                [disabled]="!rawDarkStoreText.trim()">Revisar reporte</button>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="panel-card darkstore-preview-card" *ngIf="darkStorePreview as preview">
+        <div class="card-heading">
+          <div><span class="card-kicker">VALIDACIÓN PREVIA</span><h3>{{ preview.items.length }} SKU listos para guardar</h3></div>
+          <span class="role-badge" [attr.data-role]="preview.issues.length ? 'unset' : 'movilizador'">{{ preview.issues.length ? 'Revisar errores' : 'Reporte válido' }}</span>
+        </div>
+
+        <div class="darkstore-preview-summary">
+          <div><span>Fecha stock</span><strong>{{ formatDarkStoreDate(preview.snapshotDate) }}</strong></div>
+          <div><span>Local</span><strong>{{ preview.localCode || '—' }}</strong><small>{{ preview.localName }}</small></div>
+          <div><span>Filas detectadas</span><strong>{{ preview.totalDataRows }}</strong></div>
+          <div><span>Duplicadas exactas</span><strong>{{ preview.duplicateRows }}</strong></div>
+        </div>
+
+        <div class="darkstore-issues" *ngIf="preview.issues.length > 0">
+          <strong>No se guardará hasta corregir estos puntos:</strong>
+          <ul><li *ngFor="let issue of preview.issues | slice:0:20">{{ issue.line ? 'Línea ' + issue.line + ': ' : '' }}{{ issue.message }}</li></ul>
+          <small *ngIf="preview.issues.length > 20">Hay {{ preview.issues.length - 20 }} observaciones adicionales.</small>
+        </div>
+
+        <div class="table-responsive" *ngIf="preview.items.length > 0">
+          <table class="inventory-table compact-preview-table">
+            <thead><tr><th>SAP</th><th>Producto</th><th>Stock DarkStore (unds)</th><th>Tránsito (unds)</th><th>Referencia SAP</th></tr></thead>
+            <tbody><tr *ngFor="let item of preview.items | slice:0:8"><td><strong>{{ item.sap }}</strong></td><td>{{ item.description }}</td><td>{{ item.stockFreeUse | number:'1.0-0' }}</td><td>{{ item.stockTransfer | number:'1.0-0' }}</td><td>{{ item.salesUom || '—' }}</td></tr></tbody>
+          </table>
+          <p class="preview-more" *ngIf="preview.items.length > 8">Vista previa de 8 filas. Se guardarán las {{ preview.items.length }} filas válidas.</p>
+        </div>
+
+        <div class="darkstore-save-row">
+          <span>El corte quedará registrado en Google Sheets con su fecha, local y hora de carga.</span>
+          <button type="button" class="primary-action" (click)="uploadDarkStoreStock()"
+            [disabled]="preview.items.length === 0 || preview.issues.length > 0 || uploadingDarkStoreStock">
+            <ion-spinner *ngIf="uploadingDarkStoreStock" name="crescent"></ion-spinner>
+            <ion-icon *ngIf="!uploadingDarkStoreStock" name="cloud-upload-outline"></ion-icon>
+            {{ uploadingDarkStoreStock ? 'Guardando en Google Sheets…' : 'Guardar corte diario' }}
+          </button>
+        </div>
+      </article>
+
+      <div class="darkstore-load-error" *ngIf="darkStoreLoadError">
+        <ion-icon name="warning"></ion-icon><span>{{ darkStoreLoadError }}</span>
+      </div>
+
+      <article class="panel-card inventory-panel darkstore-current-panel">
+        <div class="card-heading darkstore-table-heading">
+          <div><span class="card-kicker">ÚLTIMO CORTE EN GOOGLE SHEETS</span><h3>{{ darkStoreBatch ? (darkStoreBatch.localName || darkStoreBatch.localCode) : 'Sin stock cargado' }}</h3><small *ngIf="darkStoreBatch">Cargado {{ darkStoreBatch.importedAt | date:'dd/MM/yyyy HH:mm' }} por {{ darkStoreBatch.importedBy || 'Backoffice' }}</small></div>
+          <div class="inventory-search"><ion-icon name="search-outline"></ion-icon><input [(ngModel)]="darkStoreSearch" placeholder="Buscar SAP, producto o sección"><button *ngIf="darkStoreSearch" type="button" (click)="darkStoreSearch = ''">×</button></div>
+        </div>
+
+        <div class="loading-panel" *ngIf="loadingDarkStoreStock"><ion-spinner name="crescent"></ion-spinner><strong>Leyendo Stock DarkStore</strong></div>
+        <div class="table-responsive" *ngIf="!loadingDarkStoreStock && darkStoreBatch">
+          <table class="inventory-table">
+            <thead><tr><th>SAP</th><th>Producto</th><th>Sección</th><th>Stock DarkStore (unds)</th><th>Tránsito (unds)</th><th>Referencia SAP</th><th>Fecha stock</th><th>Stock acopio</th></tr></thead>
+            <tbody>
+              <tr *ngFor="let item of filteredDarkStoreItems; trackBy: trackByDarkStoreItem">
+                <td><strong>{{ item.sap }}</strong></td><td><div class="prod-name">{{ item.description }}</div></td><td>{{ item.section || '—' }}</td>
+                <td><span class="stock-badge darkstore-stock-badge" [class.low]="item.stockFreeUse <= 50">{{ item.stockFreeUse | number:'1.0-0' }} unds</span><small *ngIf="item.stockFreeUse <= 50" class="table-subvalue low-darkstore-stock">Quiebre de stock</small></td>
+                <td>{{ item.stockTransfer | number:'1.0-0' }} unds</td><td>{{ item.salesUom || item.orderUom || '—' }}</td><td>{{ formatDarkStoreDate(item.snapshotDate) }}</td>
+                <td>
+                  <ng-container *ngIf="getAcopioProductForDarkStoreItem(item) as acopioProduct; else noAcopioProduct">
+                    <span class="stock-badge">{{ acopioProduct.stock | number }} unds</span>
+                    <small class="table-subvalue">{{ acopioProduct.location || 'Sin ubicación' }}</small>
+                  </ng-container>
+                  <ng-template #noAcopioProduct><span class="role-badge" data-role="unset">Sin ficha</span></ng-template>
+                </td>
+              </tr>
+              <tr *ngIf="filteredDarkStoreItems.length === 0"><td colspan="8"><div class="table-empty"><ion-icon name="search-outline"></ion-icon><strong>Sin resultados</strong></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-empty" *ngIf="!loadingDarkStoreStock && !darkStoreBatch"><ion-icon name="storefront-outline"></ion-icon><strong>Aún no existe una carga</strong><span>Importa el primer reporte para crear la hoja Stock DarkStore.</span></div>
+      </article>
+
+      <article class="panel-card darkstore-history-card">
+        <div class="card-heading"><div><span class="card-kicker">HISTORIAL DE CARGAS</span><h3>Cortes anteriores</h3></div></div>
+        <div class="darkstore-history-warning" *ngIf="darkStoreHistoryError">
+          <ion-icon name="warning"></ion-icon><span>{{ darkStoreHistoryError }}</span>
+        </div>
+        <div class="table-responsive" *ngIf="darkStoreImports.length > 0">
+          <table class="inventory-table"><thead><tr><th>Fecha y hora</th><th>Fecha stock</th><th>Local</th><th>Archivo</th><th>Usuario</th><th>Filas</th></tr></thead><tbody><tr *ngFor="let stockImport of darkStoreImports; trackBy: trackByImport"><td>{{ stockImport.importedAt | date:'dd/MM/yyyy HH:mm' }}</td><td>{{ formatDarkStoreDate(stockImport.snapshotDate) }}</td><td>{{ stockImport.localCode }}</td><td>{{ stockImport.sourceFileName || 'Reporte manual' }}</td><td>{{ stockImport.importedBy || '—' }}</td><td><strong>{{ stockImport.itemCount }}</strong></td></tr></tbody></table>
+        </div>
+        <div class="empty-compact" *ngIf="darkStoreImports.length === 0">Todavía no hay cargas históricas disponibles.</div>
       </article>
     </section>
 
@@ -316,7 +586,7 @@
             <table class="users-table">
               <thead><tr><th>Usuario</th><th>Identificador</th><th>Estado actual</th><th>Asignar rol</th></tr></thead>
               <tbody>
-                <tr *ngFor="let user of users">
+                <tr *ngFor="let user of users; trackBy: trackByUser">
                   <td>
                     <div class="user-identity">
                       <span class="user-avatar">{{ user.name.charAt(0) || '?' }}</span>

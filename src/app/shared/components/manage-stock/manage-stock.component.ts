@@ -1,4 +1,4 @@
-import { Component, Input, OnInit, inject } from '@angular/core';
+import { Component, Input, OnDestroy, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { IonicModule } from '@ionic/angular';
@@ -6,6 +6,8 @@ import { Utils } from 'src/app/services/utils';
 import { Product } from 'src/app/models/product.model';
 import { HeaderComponent } from '../header/header.component';
 import { GoogleSheetsInventoryService } from 'src/app/services/google-sheets-inventory.service';
+import { GoogleSheetsDarkStoreStockService } from 'src/app/services/google-sheets-darkstore-stock.service';
+import { Subscription } from 'rxjs';
 
 import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
 import { addIcons } from 'ionicons';
@@ -18,32 +20,80 @@ import { scanOutline, copyOutline, cubeOutline, informationCircleOutline } from 
   standalone: true,
   imports: [CommonModule, IonicModule, FormsModule, HeaderComponent]
 })
-export class ManageStockComponent implements OnInit {
+export class ManageStockComponent implements OnInit, OnDestroy {
 
   @Input() products: Product[] = [];
   selectedProduct: Product | null = null;
   transactionAmount: number = 1;
   movementUnit: 'boxes' | 'units' = 'boxes';
   loadingInventory = false;
+  darkStoreStockDate = '';
+  darkStoreStockUnavailable = false;
 
   utilsSvc = inject(Utils);
   private inventorySvc = inject(GoogleSheetsInventoryService);
+  private darkStoreStockSvc = inject(GoogleSheetsDarkStoreStockService);
+  private inventorySub?: Subscription;
 
   constructor() { addIcons({ scanOutline, copyOutline, cubeOutline, informationCircleOutline }); }
-  async ngOnInit() {
-    this.loadingInventory = true;
-    try {
-      this.products = await this.inventorySvc.loadInventory(false);
-    } catch (error: any) {
-      this.utilsSvc.presentToast({
-        message: error?.message || 'No se pudo cargar el inventario de Google Sheets.',
-        duration: 3500,
-        color: 'danger',
-        position: 'middle'
-      });
-    } finally {
+  ngOnInit() {
+    const initialProducts = this.products.length > 0
+      ? this.products
+      : this.inventorySvc.getCurrentValue();
+    this.loadingInventory = initialProducts.length === 0;
+    this.applyInventory(initialProducts);
+
+    this.inventorySub = this.inventorySvc.inventory$.subscribe(products => {
+      if (products.length === 0) return;
+      this.applyInventory(products);
       this.loadingInventory = false;
+    });
+
+    void this.inventorySvc.loadInventory(false)
+      .then(products => this.applyInventory(products))
+      .catch((error: any) => {
+        if (this.products.length > 0) return;
+        this.utilsSvc.presentToast({
+          message: error?.message || 'No se pudo cargar el inventario de Google Sheets.',
+          duration: 3500,
+          color: 'danger',
+          position: 'middle'
+        });
+      })
+      .finally(() => {
+        this.loadingInventory = false;
+      });
+
+    // El stock DarkStore es informativo: se actualiza sin bloquear el escáner.
+    void this.darkStoreStockSvc.loadLatest(false)
+      .then(batch => {
+        this.darkStoreStockUnavailable = false;
+        this.darkStoreStockDate = batch?.snapshotDate || '';
+        this.applyInventory(this.inventorySvc.getCurrentValue());
+      })
+      .catch(error => {
+        console.warn('No se pudo cargar la referencia de stock DarkStore en Movimientos', error);
+        this.darkStoreStockUnavailable = true;
+      });
+  }
+
+  ngOnDestroy(): void {
+    this.inventorySub?.unsubscribe();
+  }
+
+  private applyInventory(products: Product[]): void {
+    const batch = this.darkStoreStockSvc.getCurrentBatch();
+    this.darkStoreStockDate = batch?.snapshotDate || this.darkStoreStockDate;
+    this.products = this.darkStoreStockSvc.enrichProducts(products, batch);
+    if (this.selectedProduct) {
+      const selectedSap = String(this.selectedProduct.sap || '').trim();
+      this.selectedProduct = this.products.find(product => String(product.sap || '').trim() === selectedSap) || null;
     }
+  }
+
+  formatSnapshotDate(value: string | undefined): string {
+    const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : 'Sin carga';
   }
 
   async scanProduct() {
@@ -79,7 +129,7 @@ export class ManageStockComponent implements OnInit {
       newStock = currentStock + computedUnits;
     } else {
       if (currentStock < computedUnits) {
-        this.utilsSvc.presentToast({ message: `Stock insuficiente. requieres ${computedUnits} unds y hay ${currentStock} en rack.`, duration: 4000, color: 'danger', position: 'middle' });
+        this.utilsSvc.presentToast({ message: `Stock de acopio insuficiente. Requieres ${computedUnits} unds y hay ${currentStock} en el pasillo de acopio.`, duration: 4000, color: 'danger', position: 'middle' });
         return;
       }
       newStock = currentStock - computedUnits;
@@ -112,7 +162,7 @@ export class ManageStockComponent implements OnInit {
 
       if (this.selectedProduct) this.selectedProduct.stock = newStock;
 
-      this.utilsSvc.presentToast({ message: type === 'inbound' ? `🟢 Recepción exitosa (+${computedUnits} unds)` : `🔴 Despacho exitoso (-${computedUnits} unds)`, duration: 2000, color: 'success', position: 'middle' });
+      this.utilsSvc.presentToast({ message: type === 'inbound' ? `🟢 Recepción de acopio exitosa (+${computedUnits} unds)` : `🔴 Picking de acopio exitoso (-${computedUnits} unds)`, duration: 2000, color: 'success', position: 'middle' });
       this.transactionAmount = 1;
     } catch (error: any) {
       this.utilsSvc.presentToast({

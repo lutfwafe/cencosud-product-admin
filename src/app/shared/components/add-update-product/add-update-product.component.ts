@@ -8,13 +8,14 @@ import { Product } from 'src/app/models/product.model';
 import { HeaderComponent } from '../header/header.component';
 import { CustomInputComponent } from '../custom-input/custom-input.component';
 import { GoogleSheetsInventoryService } from 'src/app/services/google-sheets-inventory.service';
+import { GoogleSheetsDarkStoreStockService } from 'src/app/services/google-sheets-darkstore-stock.service';
 
 import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
 import { addIcons } from 'ionicons';
 import {
   scanOutline, cubeOutline, documentTextOutline, barcodeOutline,
   gitCommitOutline, locationOutline, copyOutline, barChartOutline, checkmarkCircleOutline,
-  appsOutline
+  appsOutline, storefrontOutline
 } from 'ionicons/icons';
 
 @Component({
@@ -28,6 +29,7 @@ export class AddUpdateProductComponent implements OnInit {
 
   @Input() product?: Product;
   @Input() products: Product[] = [];
+  darkStoreReference?: Product;
 
   form = new FormGroup({
     id: new FormControl(''),
@@ -43,12 +45,13 @@ export class AddUpdateProductComponent implements OnInit {
   FirebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils)
   private inventorySvc = inject(GoogleSheetsInventoryService);
+  private darkStoreStockSvc = inject(GoogleSheetsDarkStoreStockService);
   navParams = inject(NavParams);
 
   constructor() {
     addIcons({
       scanOutline, cubeOutline, documentTextOutline, barcodeOutline,
-      gitCommitOutline, locationOutline, copyOutline, appsOutline, checkmarkCircleOutline
+      gitCommitOutline, locationOutline, copyOutline, appsOutline, checkmarkCircleOutline, storefrontOutline
     });
   }
 
@@ -58,6 +61,23 @@ export class AddUpdateProductComponent implements OnInit {
     this.products = this.navParams.get('products') || [];
     if (this.product) {
       this.form.patchValue(this.product);
+      this.darkStoreReference = this.product;
+      void this.loadDarkStoreReference();
+    }
+  }
+
+  formatSnapshotDate(value: string | undefined): string {
+    const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : 'Sin carga';
+  }
+
+  private async loadDarkStoreReference(): Promise<void> {
+    if (!this.product) return;
+    try {
+      const batch = await this.darkStoreStockSvc.loadLatest(false);
+      this.darkStoreReference = this.darkStoreStockSvc.enrichProducts([this.product], batch)[0];
+    } catch (error) {
+      console.warn('No se pudo actualizar la referencia DarkStore al editar el producto', error);
     }
   }
 

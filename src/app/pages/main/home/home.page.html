@@ -52,11 +52,26 @@
       <ion-card class="stat-card profits-card">
         <ion-card-content class="d-flex align-items-center justify-content-between">
           <div class="stat-info">
-            <span class="stat-label">Total Unidades Stock</span>
+            <span class="stat-label">Stock pasillo de acopio</span>
             <h2 class="stat-value">{{ getTotalStock() }} unds</h2>
           </div>
           <div class="stat-icon-wrapper">
             <ion-icon name="cube-outline"></ion-icon>
+          </div>
+        </ion-card-content>
+      </ion-card>
+
+      <ion-card class="stat-card darkstore-card">
+        <ion-card-content class="d-flex align-items-center justify-content-between">
+          <div class="stat-info">
+            <span class="stat-label">Cobertura stock DarkStore</span>
+            <h2 class="stat-value">{{ getDarkStoreMatchedCount() }} SKU</h2>
+            <small *ngIf="darkStoreStockDate">Corte {{ formatSnapshotDate(darkStoreStockDate) }}</small>
+            <small *ngIf="darkStoreStockUnavailable">No se pudo actualizar la referencia</small>
+            <small *ngIf="!darkStoreStockDate && !darkStoreStockUnavailable">Sin carga disponible</small>
+          </div>
+          <div class="stat-icon-wrapper">
+            <ion-icon name="storefront-outline"></ion-icon>
           </div>
         </ion-card-content>
       </ion-card>
@@ -69,6 +84,19 @@
           </div>
           <div class="stat-icon-wrapper">
             <ion-icon name="list-outline"></ion-icon>
+          </div>
+        </ion-card-content>
+      </ion-card>
+
+      <ion-card class="stat-card break-card">
+        <ion-card-content class="d-flex align-items-center justify-content-between">
+          <div class="stat-info">
+            <span class="stat-label">Quiebre de stock DarkStore</span>
+            <h2 class="stat-value">{{ getDarkStoreBreakCount() }} SKU</h2>
+            <small>50 unidades o menos · solo con ubicación</small>
+          </div>
+          <div class="stat-icon-wrapper">
+            <ion-icon name="alert-circle-outline"></ion-icon>
           </div>
         </ion-card-content>
       </ion-card>
@@ -158,7 +186,8 @@
 
       <ion-grid>
         <ion-row>
-          <ion-col size="12" size-sm="6" size-md="4" size-lg="3" *ngFor="let product of filteredProducts">
+          <ion-col size="12" size-sm="6" size-md="4" size-lg="3"
+            *ngFor="let product of visibleProducts; trackBy: trackByProduct">
 
             <ion-card class="product-card">
               <ion-card-content>
@@ -186,7 +215,7 @@
                     <span>{{ product.location }}</span>
                   </div>
                   <div class="stock-metric">
-                    <small>Stock</small>
+                    <small>Acopio</small>
                     <strong>{{ product.stock }} <span>unds</span></strong>
                   </div>
                   <div class="boxes-metric">
@@ -195,14 +224,28 @@
                   </div>
                 </div>
 
+                <div class="darkstore-stock-reference"
+                  [class.low-stock]="product.darkStoreStock !== null && product.darkStoreStock !== undefined && product.darkStoreStock <= 50"
+                  [class.without-data]="product.darkStoreStock === null || product.darkStoreStock === undefined">
+                  <div>
+                    <small>{{ product.darkStoreStock !== null && product.darkStoreStock !== undefined && product.darkStoreStock <= 50 ? 'Quiebre stock DarkStore' : 'Stock general DarkStore' }}</small>
+                    <span>Corte {{ formatSnapshotDate(product.darkStoreStockDate) }}</span>
+                  </div>
+                  <strong *ngIf="product.darkStoreStock !== null && product.darkStoreStock !== undefined; else noDarkStoreStock">
+                    {{ product.darkStoreStock | number:'1.0-0' }} <small>unds</small>
+                  </strong>
+                  <ng-template #noDarkStoreStock><strong>Sin dato</strong></ng-template>
+                </div>
+
                 <div class="product-actions" *ngIf="!isMovilizador">
                   <button type="button" (click)="addUpdateProduct(product)">
                     <ion-icon name="create-outline"></ion-icon>
                     Editar
                   </button>
-                  <button type="button" class="danger-action" (click)="confirmDeleteProduct(product)">
+                  <button type="button" class="danger-action" (click)="confirmDeleteProduct(product)"
+                    [disabled]="isDeletingProduct(product)">
                     <ion-icon name="trash-outline"></ion-icon>
-                    Eliminar
+                    {{ isDeletingProduct(product) ? 'Eliminando…' : 'Eliminar' }}
                   </button>
                 </div>
               </ion-card-content>
@@ -214,6 +257,14 @@
       </ion-grid>
 
     </div>
+
+    <ion-infinite-scroll
+      *ngIf="!loadingProducts && visibleProducts.length < filteredProducts.length"
+      threshold="240px"
+      (ionInfinite)="loadMoreProducts($event)">
+      <ion-infinite-scroll-content loadingSpinner="crescent" loadingText="Cargando más productos…">
+      </ion-infinite-scroll-content>
+    </ion-infinite-scroll>
 
   </div>
 

@@ -50,12 +50,29 @@
         <div *ngIf="form.controls.location.errors?.['required']">La ubicación física es requerida</div>
       </div>
 
-      <app-custom-input icon="copy-outline" [control]="form.controls.stock" type="number" label="Stock Disponible (Google Sheets)">
+      <app-custom-input icon="copy-outline" [control]="form.controls.stock" type="number"
+        label="Stock del pasillo de acopio (unidades)">
       </app-custom-input>
       <div class="validators" *ngIf="form.controls.stock.errors && form.controls.stock.touched">
         <div *ngIf="form.controls.stock.errors?.['required']">El stock es requerido</div>
         <div *ngIf="form.controls.stock.errors?.['min']">El stock mínimo debe ser 0</div>
       </div>
+
+      <div class="darkstore-readonly-reference" *ngIf="darkStoreReference as darkStoreProduct">
+        <ion-icon name="storefront-outline"></ion-icon>
+        <div>
+          <span>Stock general DarkStore · solo lectura</span>
+          <strong *ngIf="darkStoreProduct.darkStoreStock !== null && darkStoreProduct.darkStoreStock !== undefined; else noDarkStoreProductStock">
+            {{ darkStoreProduct.darkStoreStock | number:'1.0-0' }} unds
+          </strong>
+          <ng-template #noDarkStoreProductStock><strong>Sin dato para este SAP</strong></ng-template>
+          <small>Corte {{ formatSnapshotDate(darkStoreProduct.darkStoreStockDate) }}. Se actualiza únicamente desde Backoffice.</small>
+        </div>
+      </div>
+
+      <p class="darkstore-form-note" *ngIf="!product">
+        El stock general DarkStore no se ingresa en este formulario; se carga mediante el reporte diario del Backoffice.
+      </p>
 
 
       <app-custom-input icon="apps-outline" [control]="form.controls.unitsPerBox" type="number"

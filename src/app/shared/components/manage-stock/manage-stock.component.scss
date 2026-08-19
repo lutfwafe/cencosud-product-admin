@@ -1,0 +1,92 @@
+.stock-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.stock-source {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #dbe5f1;
+  border-radius: 12px;
+
+  span,
+  strong,
+  small {
+    display: block;
+  }
+
+  span {
+    color: #64748b;
+    font-size: .68rem;
+    font-weight: 800;
+    letter-spacing: .35px;
+    text-transform: uppercase;
+  }
+
+  strong {
+    margin-top: 4px;
+    font-size: 1.3rem;
+    font-weight: 850;
+
+    em {
+      font-size: .67rem;
+      font-style: normal;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+  }
+
+  small {
+    margin-top: 2px;
+    color: #7c899e;
+    font-size: .66rem;
+  }
+}
+
+.stock-source-acopio {
+  color: #047857;
+  background: #ecfdf5;
+}
+
+.stock-source-darkstore {
+  color: #92400e;
+  background: #fffbeb;
+}
+
+.stock-source-darkstore.without-data {
+  color: #64748b;
+  background: #f8fafc;
+}
+
+.stock-scope-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 10px 11px;
+  border-radius: 10px;
+  color: #475569;
+  background: #f1f5f9;
+  font-size: .72rem;
+  line-height: 1.4;
+
+  ion-icon {
+    flex: 0 0 auto;
+    margin-top: 1px;
+    color: #4f46e5;
+    font-size: 1rem;
+  }
+}
+
+.stock-source-warning {
+  color: #92400e;
+  background: #fffbeb;
+}
+
+@media (max-width: 380px) {
+  .stock-comparison {
+    grid-template-columns: 1fr;
+  }
+}

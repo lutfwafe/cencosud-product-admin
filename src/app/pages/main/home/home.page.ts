@@ -11,7 +11,8 @@ import { User } from 'src/app/models/user.model';
 import { addIcons } from 'ionicons';
 import {
   add, createOutline, trashOutline, cubeOutline, alertCircleOutline,
-  documentTextOutline, barcodeOutline, locationOutline, listOutline, searchOutline, scanOutline
+  documentTextOutline, barcodeOutline, locationOutline, listOutline, searchOutline, scanOutline,
+  storefrontOutline
 } from 'ionicons/icons';
 import { Chart } from 'chart.js/auto';
 
@@ -19,6 +20,8 @@ import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning
 import { ManageStockComponent } from 'src/app/shared/components/manage-stock/manage-stock.component';
 import { NavScrollService } from 'src/app/services/nav-scroll.service';
 import { GoogleSheetsInventoryService } from 'src/app/services/google-sheets-inventory.service';
+import { GoogleSheetsDarkStoreStockService } from 'src/app/services/google-sheets-darkstore-stock.service';
+import { ReplenishmentAlertService } from 'src/app/services/replenishment-alert.service';
 
 @Component({
   selector: 'app-home',
@@ -32,14 +35,22 @@ export class HomePage implements OnInit {
   firebaseSvc = inject(FirebaseService);
   utilsSvc = inject(Utils);
   private inventorySvc = inject(GoogleSheetsInventoryService);
+  private darkStoreStockSvc = inject(GoogleSheetsDarkStoreStockService);
+  private replenishmentAlertSvc = inject(ReplenishmentAlertService);
   private navScrollSvc = inject(NavScrollService);
   private lastScrollTop = 0;
   private scrollDownStartTop = 0;
+  private chartRenderTimer: ReturnType<typeof setTimeout> | null = null;
 
   products: Product[] = [];
   filteredProducts: Product[] = [];
+  visibleProductLimit: number = 48;
   loadingProducts: boolean = true;
   searchQuery: string = '';
+  darkStoreStockDate: string = '';
+  darkStoreStockImportedAt: string = '';
+  darkStoreStockUnavailable: boolean = false;
+  deletingProductSap: string = '';
 
   selectedCategory: string = 'todos';
   chartInstance: any;
@@ -48,7 +59,8 @@ export class HomePage implements OnInit {
   constructor() {
     addIcons({
       add, createOutline, trashOutline, cubeOutline, alertCircleOutline,
-      documentTextOutline, barcodeOutline, locationOutline, listOutline, searchOutline, scanOutline
+      documentTextOutline, barcodeOutline, locationOutline, listOutline, searchOutline, scanOutline,
+      storefrontOutline
     });
   }
 
@@ -58,11 +70,12 @@ export class HomePage implements OnInit {
 
   ionViewWillEnter() {
     this.resetBottomNav();
-    void this.loadProductsFromSheets(true);
+    void this.loadProductsFromSheets(false);
   }
 
   ionViewWillLeave() {
     this.resetBottomNav();
+    if (this.chartRenderTimer) clearTimeout(this.chartRenderTimer);
     if (this.chartInstance) {
       this.chartInstance.destroy();
     }
@@ -94,14 +107,35 @@ export class HomePage implements OnInit {
   }
 
   private async loadProductsFromSheets(forceRefresh: boolean): Promise<void> {
-    this.loadingProducts = true;
+    this.loadingProducts = this.inventorySvc.getCurrentValue().length === 0;
     try {
-      this.products = await this.inventorySvc.loadInventory(forceRefresh);
+      const products = await this.inventorySvc.loadInventory(forceRefresh);
+      const cachedDarkStoreBatch = this.darkStoreStockSvc.getCurrentBatch();
+      this.darkStoreStockDate = cachedDarkStoreBatch?.snapshotDate || '';
+      this.darkStoreStockImportedAt = cachedDarkStoreBatch?.importedAt || '';
+      this.products = this.darkStoreStockSvc.enrichProducts(products, cachedDarkStoreBatch);
       this.applyFilter();
+      this.loadingProducts = false;
+
+      // El corte DarkStore es una referencia secundaria y no debe detener el
+      // inventario, la búsqueda ni la navegación de la pantalla principal.
+      void this.darkStoreStockSvc.loadLatest(forceRefresh).then(darkStoreBatch => {
+        this.darkStoreStockUnavailable = false;
+        this.darkStoreStockDate = darkStoreBatch?.snapshotDate || '';
+        this.darkStoreStockImportedAt = darkStoreBatch?.importedAt || '';
+        this.products = this.darkStoreStockSvc.enrichProducts(products, darkStoreBatch);
+        this.applyFilter();
+      }).catch(error => {
+        console.warn('No se pudo cargar el stock general DarkStore', error);
+        this.darkStoreStockUnavailable = true;
+      });
     } catch (error) {
       console.error('Error al cargar el inventario desde Google Sheets', error);
-      this.products = [];
-      this.applyFilter();
+      const cachedProducts = this.inventorySvc.getCurrentValue();
+      if (cachedProducts.length > 0) {
+        this.products = this.darkStoreStockSvc.enrichProducts(cachedProducts, this.darkStoreStockSvc.getCurrentBatch());
+        this.applyFilter();
+      }
       this.utilsSvc.presentToast({
         message: 'No se pudo cargar el stock actualizado de Google Sheets. Intenta nuevamente.',
         duration: 3500,
@@ -131,8 +165,9 @@ export class HomePage implements OnInit {
 
     if (!this.searchQuery || !this.searchQuery.trim()) {
       this.filteredProducts = baseProducts;
+      this.visibleProductLimit = 48;
       // 🟢 AGREGA ESTA LÍNEA: Actualiza el gráfico cuando cambias de pestaña
-      setTimeout(() => this.renderDashboardCharts(), 100);
+      this.scheduleDashboardCharts();
       return;
     }
 
@@ -145,12 +180,26 @@ export class HomePage implements OnInit {
         (product.dun14 && product.dun14.toLowerCase().includes(query))
       );
     });
+    this.visibleProductLimit = 48;
 
-    setTimeout(() => this.renderDashboardCharts(), 100);
+    this.scheduleDashboardCharts();
   }
 
   onSearch() {
     this.applyFilter();
+  }
+
+  get visibleProducts(): Product[] {
+    return this.filteredProducts.slice(0, this.visibleProductLimit);
+  }
+
+  loadMoreProducts(event: any): void {
+    this.visibleProductLimit = Math.min(this.visibleProductLimit + 48, this.filteredProducts.length);
+    event?.target?.complete();
+  }
+
+  trackByProduct(_index: number, product: Product): string {
+    return String(product.id || product.sap);
   }
 
   renderDashboardCharts() {
@@ -291,6 +340,14 @@ export class HomePage implements OnInit {
     }
   }
 
+  private scheduleDashboardCharts(): void {
+    if (this.chartRenderTimer) clearTimeout(this.chartRenderTimer);
+    this.chartRenderTimer = setTimeout(() => {
+      this.chartRenderTimer = null;
+      this.renderDashboardCharts();
+    }, 140);
+  }
+
 
   async scanToSearch() {
     const status = await BarcodeScanner.checkPermissions();
@@ -322,6 +379,24 @@ export class HomePage implements OnInit {
 
   getTotalStock() {
     return this.products.reduce((sum, product) => sum + Number(product.stock || 0), 0);
+  }
+
+  getDarkStoreMatchedCount() {
+    return this.products.filter(product => product.darkStoreStock !== null && product.darkStoreStock !== undefined).length;
+  }
+
+  getDarkStoreBreakCount() {
+    return this.products.filter(product =>
+      this.replenishmentAlertSvc.hasAssignedLocation(product.location) &&
+      product.darkStoreStock !== null &&
+      product.darkStoreStock !== undefined &&
+      Number(product.darkStoreStock) <= this.replenishmentAlertSvc.darkStoreBreakMax
+    ).length;
+  }
+
+  formatSnapshotDate(value: string | undefined): string {
+    const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : 'Sin carga';
   }
 
   get isMovilizador(): boolean {
@@ -365,16 +440,56 @@ export class HomePage implements OnInit {
 
   async deleteProduct(product: Product) {
     if (!this.canManageProducts()) return;
+    const sap = this.normalizeSap(product.sap);
+    if (!sap || this.deletingProductSap === sap) return;
 
-    const path = `products/${product.id}`;
-    const loading = await this.utilsSvc.loading();
-    await loading.present();
+    this.deletingProductSap = sap;
+    try {
+      await this.inventorySvc.deleteProduct(product);
 
-    this.firebaseSvc.deleteDocument(path).catch(error => {
-      this.utilsSvc.presentToast({ message: error.message, duration: 2500, color: 'danger', position: 'middle' });
-    }).finally(() => {
-      loading.dismiss();
-    });
+      // Firebase conserva únicamente metadatos complementarios. Si existe una
+      // ficha para este SAP, se marca como eliminada; nunca se construye una ruta
+      // con un ID indefinido.
+      const firebaseProduct = this.firebaseSvc.getProductsCurrentValue()
+        .find(item => this.normalizeSap(item.sap) === sap);
+      const firebaseId = product.id || firebaseProduct?.id;
+      if (firebaseId) {
+        try {
+          await this.firebaseSvc.deleteDocument(`products/${firebaseId}`);
+        } catch (metadataError) {
+          console.warn(`El SAP ${sap} se eliminó de Google Sheets, pero no se pudo limpiar su metadata`, metadataError);
+        }
+      }
+
+      this.products = this.darkStoreStockSvc.enrichProducts(
+        this.inventorySvc.getCurrentValue(),
+        this.darkStoreStockSvc.getCurrentBatch()
+      );
+      this.applyFilter();
+      this.utilsSvc.presentToast({
+        message: `Producto SAP ${sap} eliminado correctamente.`,
+        duration: 1800,
+        color: 'success',
+        position: 'middle'
+      });
+    } catch (error: any) {
+      this.utilsSvc.presentToast({
+        message: error?.message || 'No se pudo eliminar el producto.',
+        duration: 4000,
+        color: 'danger',
+        position: 'middle'
+      });
+    } finally {
+      this.deletingProductSap = '';
+    }
+  }
+
+  isDeletingProduct(product: Product): boolean {
+    return this.deletingProductSap === this.normalizeSap(product.sap);
+  }
+
+  private normalizeSap(value: unknown): string {
+    return String(value ?? '').trim().toUpperCase().replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
   }
 
   private canManageProducts(): boolean {
